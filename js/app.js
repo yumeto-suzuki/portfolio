@@ -40,6 +40,8 @@
 
   // State
   let activeView = "home";
+  let hasInitializedView = false;
+  let viewTransitionTimer = null;
   let heroImgEls = [];
   let heroPanTrack = null;
   let heroPanFirstSet = null;
@@ -138,7 +140,7 @@
     const setWidth = heroPanFirstSet ? heroPanFirstSet.getBoundingClientRect().width : 0;
     const count = heroPanFirstImgs.length;
     if (setWidth > 0 && count > 0) {
-      const secPerImage = (data.artist.heroIntervalMs || 5000) / 1000;
+      const secPerImage = (data.artist.heroPanIntervalMs || 7500) / 1000;
       const totalCycleSec = secPerImage * count;
       const pxPerSec = setWidth / totalCycleSec;
       heroPanX = (heroPanX + pxPerSec * dt) % setWidth;
@@ -718,10 +720,12 @@
   /* ========================================================================
      4. View Switching (Fixed Rail Remains Unchanged) & Lightbox
      ======================================================================== */
-  function switchView(nextView, skipHash) {
-    if (!views[nextView]) nextView = "home";
-    activeView = nextView;
-    document.body.dataset.activeView = nextView;
+  function activateView(nextView) {
+    if (nextView === "works") {
+      measureStrips();
+    } else if (nextView === "archive" || nextView === "profile") {
+      views[nextView].scrollTop = 0;
+    }
 
     Object.entries(views).forEach(([key, el]) => {
       const isActive = key === nextView;
@@ -729,22 +733,28 @@
       el.setAttribute("aria-hidden", String(!isActive));
     });
 
-    document.querySelectorAll(".rail-link").forEach((link) => {
-      link.classList.toggle("is-active", link.dataset.view === nextView);
-    });
-
     syncHomeMode();
 
     if (nextView === "works") {
-      // Measure once visible to lay out exact ring coordinates, then start drift & gentle background preload
-      window.requestAnimationFrame(() => {
-        measureStrips();
-        startGentleBackgroundPreload();
-        if (shouldAutoDrift()) requestRenderLoop();
-      });
-    } else if (nextView === "archive" || nextView === "profile") {
-      views[nextView].scrollTop = 0;
+      startGentleBackgroundPreload();
+      if (shouldAutoDrift()) requestRenderLoop();
     }
+  }
+
+  function switchView(nextView, skipHash) {
+    if (!views[nextView]) nextView = "home";
+
+    const isInitial = !hasInitializedView;
+    const isSameView = !isInitial && nextView === activeView && viewTransitionTimer === null;
+    if (isSameView) return;
+
+    hasInitializedView = true;
+    activeView = nextView;
+    document.body.dataset.activeView = nextView;
+
+    document.querySelectorAll(".rail-link").forEach((link) => {
+      link.classList.toggle("is-active", link.dataset.view === nextView);
+    });
 
     if (!skipHash) {
       const targetHash = nextView === "home" ? "" : `#${nextView}`;
@@ -752,6 +762,29 @@
         history.replaceState(null, "", targetHash || window.location.pathname);
       }
     }
+
+    if (viewTransitionTimer !== null) {
+      window.clearTimeout(viewTransitionTimer);
+      viewTransitionTimer = null;
+    }
+
+    if (isInitial || prefersReducedMotion) {
+      activateView(nextView);
+      return;
+    }
+
+    // Quiet two-step fade: fade out outgoing view to dark ground, then gently fade in (~0.32s)
+    stopHeroRotation();
+    stopHeroPan();
+    Object.values(views).forEach((el) => {
+      el.classList.remove("is-active");
+      el.setAttribute("aria-hidden", "true");
+    });
+
+    viewTransitionTimer = window.setTimeout(() => {
+      viewTransitionTimer = null;
+      activateView(nextView);
+    }, 200);
   }
 
   function syncViewFromHash() {

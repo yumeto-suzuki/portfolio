@@ -99,7 +99,7 @@ a {
   z-index: 60;
   isolation: isolate;
   user-select: none;
-  transition: background-color 0.45s var(--ease-quiet), border-color 0.45s var(--ease-quiet);
+  transition: background-color 0.32s var(--ease-quiet), border-color 0.32s var(--ease-quiet);
 }
 
 /* Home表示時：左ナビ領域を少し暗い半透明にし、背面の写真がうっすら透けて見えるように */
@@ -205,7 +205,7 @@ body[data-active-view="home"] .rail-link:hover {
   visibility: visible;
   pointer-events: auto;
   z-index: 2;
-  transition: opacity 0.45s var(--ease-quiet), visibility 0.45s;
+  transition: opacity 0.32s var(--ease-quiet), visibility 0.32s;
 }
 
 /* --------------------------------------------------------------------------
