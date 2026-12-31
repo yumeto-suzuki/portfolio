@@ -31,6 +31,7 @@
 
   // Lightbox DOM
   const lightbox = document.getElementById("lightbox");
+  const lbStage = lightbox.querySelector(".lb-stage");
   const lbImg = document.getElementById("lb-img");
   const lbTitle = document.getElementById("lb-title");
   const lbCounter = document.getElementById("lb-counter");
@@ -60,6 +61,13 @@
   let hoveredRow = null;
   let lightboxList = [];
   let lightboxIndex = -1;
+  let lbWheelAccum = 0;
+  let lbWheelLockUntil = 0;
+  let lbWheelResetTimer = null;
+  let lbSwipeActive = false;
+  let lbSwipeStartX = 0;
+  let lbSwipeDeltaX = 0;
+  let lbSuppressBackdropClose = false;
 
   const TILE_GAP = 2;
 
@@ -689,13 +697,81 @@
       }
     });
 
-    // Lightbox buttons
+    // Lightbox buttons & backdrop click
     lbClose.addEventListener("click", closeLightbox);
     lbPrev.addEventListener("click", () => stepLightbox(-1));
     lbNext.addEventListener("click", () => stepLightbox(1));
     lightbox.addEventListener("click", (e) => {
+      if (lbSuppressBackdropClose) return;
       if (e.target === lightbox) closeLightbox();
     });
+
+    // Lightbox horizontal scroll (trackpad swipe / mouse wheel -> step 1 photo cleanly)
+    lightbox.addEventListener(
+      "wheel",
+      (e) => {
+        if (lightboxIndex === -1) return;
+        e.preventDefault();
+
+        const now = performance.now();
+        if (now < lbWheelLockUntil) return;
+
+        const rawDelta = Math.abs(e.deltaX) >= Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
+        const mult = e.deltaMode === 1 ? 30 : 1;
+        lbWheelAccum += rawDelta * mult;
+
+        if (lbWheelResetTimer !== null) window.clearTimeout(lbWheelResetTimer);
+        lbWheelResetTimer = window.setTimeout(() => {
+          lbWheelAccum = 0;
+          lbWheelResetTimer = null;
+        }, 160);
+
+        if (Math.abs(lbWheelAccum) >= 45) {
+          const dir = lbWheelAccum > 0 ? 1 : -1;
+          lbWheelAccum = 0;
+          lbWheelLockUntil = now + 420;
+          stepLightbox(dir);
+        }
+      },
+      { passive: false }
+    );
+
+    // Lightbox touch / pointer horizontal swipe
+    function endLightboxSwipe() {
+      if (!lbSwipeActive) return;
+      lbSwipeActive = false;
+      lbStage.classList.remove("is-swiping");
+      lbImg.style.transform = "translate3d(0, 0, 0)";
+
+      if (Math.abs(lbSwipeDeltaX) >= 48) {
+        lbSuppressBackdropClose = true;
+        stepLightbox(lbSwipeDeltaX < 0 ? 1 : -1);
+        window.setTimeout(() => {
+          lbSuppressBackdropClose = false;
+        }, 80);
+      }
+      lbSwipeDeltaX = 0;
+    }
+
+    lightbox.addEventListener("pointerdown", (e) => {
+      if (lightboxIndex === -1) return;
+      if (e.target.closest("button")) return;
+      if (e.button !== 0 && e.pointerType === "mouse") return;
+      lbSwipeActive = true;
+      lbSwipeStartX = e.clientX;
+      lbSwipeDeltaX = 0;
+      lbStage.classList.add("is-swiping");
+    });
+
+    window.addEventListener("pointermove", (e) => {
+      if (!lbSwipeActive) return;
+      lbSwipeDeltaX = e.clientX - lbSwipeStartX;
+      const damp = clamp(lbSwipeDeltaX * 0.35, -72, 72);
+      lbImg.style.transform = `translate3d(${damp.toFixed(1)}px, 0, 0)`;
+    });
+
+    window.addEventListener("pointerup", endLightboxSwipe);
+    window.addEventListener("pointercancel", endLightboxSwipe);
 
     window.addEventListener("hashchange", syncViewFromHash);
     window.addEventListener("resize", () => {
@@ -802,6 +878,7 @@
     lightboxIndex = index;
     const work = lightboxList[index];
 
+    lbImg.style.transform = "translate3d(0, 0, 0)";
     lbImg.classList.remove("is-loaded");
     lbImg.onload = () => lbImg.classList.add("is-loaded");
     lbImg.src = work.src;

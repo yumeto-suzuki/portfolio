@@ -596,6 +596,8 @@ body.home-portrait-scroll .home-pan-track {
   justify-content: center;
   opacity: 0;
   visibility: hidden;
+  touch-action: none;
+  user-select: none;
   transition: opacity 0.45s var(--ease-quiet), visibility 0.45s;
 }
 
@@ -611,6 +613,11 @@ body.home-portrait-scroll .home-pan-track {
   display: flex;
   align-items: center;
   justify-content: center;
+  cursor: grab;
+}
+
+.lb-stage.is-swiping {
+  cursor: grabbing;
 }
 
 .lb-img {
@@ -621,7 +628,14 @@ body.home-portrait-scroll .home-pan-track {
   object-fit: contain;
   display: block;
   opacity: 0;
-  transition: opacity 0.4s var(--ease-quiet);
+  transform: translate3d(0, 0, 0);
+  transition: opacity 0.4s var(--ease-quiet), transform 0.35s var(--ease-quiet);
+  pointer-events: none;
+  -webkit-user-drag: none;
+}
+
+.lb-stage.is-swiping .lb-img {
+  transition: none;
 }
 
 .lightbox.is-open .lb-img.is-loaded {
