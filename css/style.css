@@ -290,7 +290,7 @@ body[data-active-view="home"] .rail-link:hover {
 .strip-row {
   position: relative;
   width: 100%;
-  height: clamp(220px, 31vh, 300px);
+  height: clamp(220px, calc((100vh - 6px) / 3), 340px);
   overflow: hidden;
   background: var(--bg-deep);
   cursor: grab;
@@ -304,6 +304,7 @@ body[data-active-view="home"] .rail-link:hover {
 .strip-track {
   display: flex;
   align-items: stretch;
+  width: max-content;
   height: 100%;
   will-change: transform;
 }
