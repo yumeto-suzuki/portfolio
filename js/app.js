@@ -44,6 +44,7 @@
   let heroIndex = 0;
   let heroTimerId = null;
   let stripRows = [];
+  let stripResizeObserver = null;
   let rafId = null;
   let lastFrameTime = 0;
   let lastVerticalScroll = 0;
@@ -140,7 +141,9 @@
           img.className = "strip-img";
           img.src = work.src;
           img.alt = work.title || series.title;
-          img.loading = rowIdx < 3 && rep === 0 && workIdx < 8 ? "eager" : "lazy";
+          // Eager-load both start and wrap-seam tail tiles so looping in either direction never flashes blank
+          const isNearSeam = workIdx < 6 || workIdx >= rowWorks.length - 4;
+          img.loading = isNearSeam ? "eager" : "lazy";
           img.decoding = "async";
           img.draggable = false;
 
@@ -184,6 +187,14 @@
       bindRowInteractions(rowState);
       stripRows.push(rowState);
     });
+
+    if (typeof ResizeObserver !== "undefined") {
+      if (stripResizeObserver) stripResizeObserver.disconnect();
+      stripResizeObserver = new ResizeObserver(() => measureStrips());
+      stripRows.forEach((row) => {
+        if (row.firstSetEl) stripResizeObserver.observe(row.firstSetEl);
+      });
+    }
   }
 
   function buildArchivePage() {
@@ -290,7 +301,6 @@
 
   function shouldAutoDrift() {
     return (
-      !prefersReducedMotion &&
       activeView === "works" &&
       lightboxIndex === -1 &&
       !document.hidden
@@ -355,6 +365,14 @@
       const { tileBtn, img } = row.tileRefs[i];
       const tileLeft = tileBtn.offsetLeft - wrapped;
       const tileW = tileBtn.offsetWidth;
+
+      // Sliding preload: gently promote tiles within 1 viewport width on either side
+      if (tileLeft + tileW > -vpWidth && tileLeft < vpWidth * 2) {
+        if (img.loading === "lazy") {
+          img.loading = "eager";
+        }
+      }
+
       if (tileLeft + tileW < -80 || tileLeft > vpWidth + 80) continue;
 
       const tileCenter = tileLeft + tileW * 0.5;
@@ -375,6 +393,16 @@
     });
 
     // Direct horizontal drag to loop manually
+    function endDrag() {
+      if (!row.isDragging) return;
+      row.isDragging = false;
+      row.rowEl.classList.remove("is-dragging");
+      window.setTimeout(() => {
+        row.dragMoved = false;
+      }, 40);
+      if (shouldAutoDrift()) requestRenderLoop();
+    }
+
     row.rowEl.addEventListener("pointerdown", (e) => {
       if (e.button !== 0 && e.pointerType === "mouse") return;
       row.isDragging = true;
@@ -396,25 +424,25 @@
       }
     });
 
-    window.addEventListener("pointerup", () => {
-      if (!row.isDragging) return;
-      row.isDragging = false;
-      row.rowEl.classList.remove("is-dragging");
-      window.setTimeout(() => {
-        row.dragMoved = false;
-      }, 40);
-    });
+    window.addEventListener("pointerup", endDrag);
+    window.addEventListener("pointercancel", endDrag);
+    window.addEventListener("blur", endDrag);
 
-    // Trackpad horizontal swipe or Shift + Wheel directly scrolls this row
+    // Trackpad horizontal swipe, Shift + Wheel, OR standard vertical wheel when page doesn't scroll vertically
     row.rowEl.addEventListener(
       "wheel",
       (e) => {
         if (activeView !== "works" || lightboxIndex !== -1) return;
-        const horizontalIntent = Math.abs(e.deltaX) > Math.abs(e.deltaY) || e.shiftKey;
-        if (!horizontalIntent) return;
+        const canScrollVertically =
+          worksScroller.scrollHeight - worksScroller.clientHeight > 4;
+        const horizontalIntent =
+          Math.abs(e.deltaX) > Math.abs(e.deltaY) || e.shiftKey;
+
+        if (!horizontalIntent && canScrollVertically) return;
 
         e.preventDefault();
-        const rawDelta = Math.abs(e.deltaX) > 0 ? e.deltaX : e.deltaY;
+        const rawDelta =
+          Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
         const mult = e.deltaMode === 1 ? 30 : 1.05;
         row.targetX += rawDelta * mult;
         requestRenderLoop();
