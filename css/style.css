@@ -704,7 +704,8 @@ body.home-portrait-scroll .home-pan-track {
     height: 54px;
     flex-direction: row;
     justify-content: space-between;
-    padding: 0 20px;
+    padding: 0 16px;
+    gap: 12px;
     border-right: none;
     border-bottom: 1px solid var(--line-subtle);
   }
@@ -716,18 +717,22 @@ body.home-portrait-scroll .home-pan-track {
   }
 
   .brand-mark {
-    font-size: 0.82rem;
-    letter-spacing: 0.16em;
+    font-size: 0.78rem;
+    letter-spacing: 0.14em;
+    white-space: nowrap;
+    padding: 4px 0;
   }
 
   .rail-nav {
     flex-direction: row;
-    gap: 18px;
+    gap: 14px;
+    flex-shrink: 0;
   }
 
   .rail-link {
-    font-size: 0.68rem;
-    letter-spacing: 0.14em;
+    font-size: 0.66rem;
+    letter-spacing: 0.12em;
+    padding: 4px 2px;
   }
 
   .rail-link.is-active::after {
