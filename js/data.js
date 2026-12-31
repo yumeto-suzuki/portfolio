@@ -12,7 +12,7 @@ window.PORTFOLIO_DATA = {
       "assets/images/home-hero-3.jpg"
     ],
     heroIntervalMs: 5000,
-    heroPanIntervalMs: 7500,
+    heroPanIntervalMs: 12000,
     copyright: "© 2027 Yumeto Suzuki",
     sns: [
       { label: "Instagram", handle: "@muppimupi", url: "https://www.instagram.com/muppimupi/" }

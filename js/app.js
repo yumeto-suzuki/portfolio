@@ -140,7 +140,7 @@
     const setWidth = heroPanFirstSet ? heroPanFirstSet.getBoundingClientRect().width : 0;
     const count = heroPanFirstImgs.length;
     if (setWidth > 0 && count > 0) {
-      const secPerImage = (data.artist.heroPanIntervalMs || 7500) / 1000;
+      const secPerImage = (data.artist.heroPanIntervalMs || 12000) / 1000;
       const totalCycleSec = secPerImage * count;
       const pxPerSec = setWidth / totalCycleSec;
       heroPanX = (heroPanX + pxPerSec * dt) % setWidth;
@@ -784,7 +784,7 @@
     viewTransitionTimer = window.setTimeout(() => {
       viewTransitionTimer = null;
       activateView(nextView);
-    }, 200);
+    }, 280);
   }
 
   function syncViewFromHash() {
