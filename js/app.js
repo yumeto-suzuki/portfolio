@@ -103,6 +103,51 @@
     }
   }
 
+  function createStripSet(series, rowWorks, tileRefs) {
+    const setEl = document.createElement("div");
+    setEl.className = "strip-set";
+    const eagerAll = rowWorks.length < 10;
+
+    rowWorks.forEach((work, workIdx) => {
+      const tileBtn = document.createElement("button");
+      tileBtn.type = "button";
+      tileBtn.className = `strip-tile aspect-${work.aspect}`;
+      if (work.w && work.h) {
+        tileBtn.style.aspectRatio = `${work.w} / ${work.h}`;
+      }
+      tileBtn.dataset.seriesIndex = String(workIdx);
+      tileBtn.setAttribute("aria-label", work.title || series.title);
+
+      const img = document.createElement("img");
+      img.className = "strip-img";
+      img.src = work.src;
+      img.alt = work.title || series.title;
+      // Short series (<10 items) load eagerly across all clones; longer series eager-load seam boundaries
+      const isNearSeam = eagerAll || workIdx < 6 || workIdx >= rowWorks.length - 4;
+      img.loading = isNearSeam ? "eager" : "lazy";
+      img.decoding = "async";
+      img.draggable = false;
+
+      tileBtn.appendChild(img);
+      setEl.appendChild(tileBtn);
+      tileRefs.push({ tileBtn, img });
+    });
+
+    return setEl;
+  }
+
+  function ensureSufficientSets(row) {
+    if (!row.setWidth || row.setWidth <= 0) return;
+    const vpWidth = row.rowEl.clientWidth || window.innerWidth;
+    // Always keep enough duplicated sets to cover viewport + 2 full wrap cycles at any screen width
+    const neededSets = Math.max(2, Math.ceil(vpWidth / row.setWidth) + 2);
+    while (row.setCount < neededSets) {
+      const setEl = createStripSet(row.series, row.rowWorks, row.tileRefs);
+      row.trackEl.appendChild(setEl);
+      row.setCount += 1;
+    }
+  }
+
   function buildWorksStrips() {
     worksStrips.innerHTML = "";
     stripRows = [];
@@ -111,8 +156,8 @@
       const rowWorks = data.works.filter((w) => w.seriesId === series.id);
       if (!rowWorks.length) return;
 
-      // Fewer duplicated sets needed when a series already spans several viewport widths
-      const repeatSets = rowWorks.length >= 10 ? 2 : 4;
+      // Initial duplicated sets (dynamically expanded in measureStrips if viewport is wider)
+      const initialSets = rowWorks.length >= 10 ? 2 : 5;
 
       const rowEl = document.createElement("div");
       rowEl.className = "strip-row";
@@ -123,36 +168,8 @@
 
       const tileRefs = [];
 
-      for (let rep = 0; rep < repeatSets; rep++) {
-        const setEl = document.createElement("div");
-        setEl.className = "strip-set";
-
-        rowWorks.forEach((work, workIdx) => {
-          const tileBtn = document.createElement("button");
-          tileBtn.type = "button";
-          tileBtn.className = `strip-tile aspect-${work.aspect}`;
-          if (work.w && work.h) {
-            tileBtn.style.aspectRatio = `${work.w} / ${work.h}`;
-          }
-          tileBtn.dataset.seriesIndex = String(workIdx);
-          tileBtn.setAttribute("aria-label", work.title || series.title);
-
-          const img = document.createElement("img");
-          img.className = "strip-img";
-          img.src = work.src;
-          img.alt = work.title || series.title;
-          // Eager-load both start and wrap-seam tail tiles so looping in either direction never flashes blank
-          const isNearSeam = workIdx < 6 || workIdx >= rowWorks.length - 4;
-          img.loading = isNearSeam ? "eager" : "lazy";
-          img.decoding = "async";
-          img.draggable = false;
-
-          tileBtn.appendChild(img);
-          setEl.appendChild(tileBtn);
-          tileRefs.push({ tileBtn, img });
-        });
-
-        trackEl.appendChild(setEl);
+      for (let rep = 0; rep < initialSets; rep++) {
+        trackEl.appendChild(createStripSet(series, rowWorks, tileRefs));
       }
 
       const labelEl = document.createElement("span");
@@ -170,8 +187,10 @@
         trackEl,
         firstSetEl: trackEl.querySelector(".strip-set"),
         tileRefs,
+        series,
         rowWorks,
         seriesTitle: series.title,
+        setCount: initialSets,
         direction: series.direction || 1,
         speed: series.speed || 0.24,
         autoSpeed: series.autoSpeed || 4.5,
@@ -294,6 +313,7 @@
     stripRows.forEach((row) => {
       if (row.firstSetEl) {
         row.setWidth = row.firstSetEl.getBoundingClientRect().width;
+        ensureSufficientSets(row);
       }
       renderRow(row);
     });
