@@ -41,6 +41,12 @@
   // State
   let activeView = "home";
   let heroImgEls = [];
+  let heroPanTrack = null;
+  let heroPanFirstSet = null;
+  let heroPanFirstImgs = [];
+  let heroPanX = 0;
+  let heroPanRafId = null;
+  let heroPanLastTime = 0;
   let heroIndex = 0;
   let heroTimerId = null;
   let stripRows = [];
@@ -65,7 +71,7 @@
   function buildSite() {
     document.getElementById("rail-artist-en").textContent = data.artist.nameEn;
 
-    // Build Home full-bleed crossfade images
+    // Build Home full-bleed crossfade images (Desktop / Landscape)
     const heroSources =
       Array.isArray(data.artist.heroImages) && data.artist.heroImages.length > 0
         ? data.artist.heroImages
@@ -83,14 +89,94 @@
       return img;
     });
 
+    // Build Home continuous horizontal scroll track (Mobile / Portrait)
+    heroPanTrack = document.createElement("div");
+    heroPanTrack.className = "home-pan-track";
+    heroPanFirstImgs = [];
+
+    for (let rep = 0; rep < 2; rep++) {
+      const setEl = document.createElement("div");
+      setEl.className = "home-pan-set";
+      heroSources.forEach((src) => {
+        const img = document.createElement("img");
+        img.className = "home-pan-img";
+        img.src = src;
+        img.alt = data.artist.nameEn;
+        img.decoding = "async";
+        img.draggable = false;
+        setEl.appendChild(img);
+        if (rep === 0) heroPanFirstImgs.push(img);
+      });
+      if (rep === 0) heroPanFirstSet = setEl;
+      heroPanTrack.appendChild(setEl);
+    }
+    homePhotoBtn.appendChild(heroPanTrack);
+
     buildWorksStrips();
     buildArchivePage();
     buildProfilePage();
   }
 
+  function isPortraitHomeMode() {
+    return window.innerHeight > window.innerWidth || window.innerWidth <= 860;
+  }
+
+  function stopHeroPan() {
+    if (heroPanRafId !== null) {
+      window.cancelAnimationFrame(heroPanRafId);
+      heroPanRafId = null;
+    }
+  }
+
+  function tickHeroPan(now) {
+    heroPanRafId = null;
+    if (activeView !== "home" || document.hidden || !isPortraitHomeMode()) return;
+
+    const dt = Math.min(Math.max((now - heroPanLastTime) / 1000, 0), 0.05);
+    heroPanLastTime = now;
+
+    const setWidth = heroPanFirstSet ? heroPanFirstSet.getBoundingClientRect().width : 0;
+    const count = heroPanFirstImgs.length;
+    if (setWidth > 0 && count > 0) {
+      const secPerImage = (data.artist.heroIntervalMs || 5000) / 1000;
+      const totalCycleSec = secPerImage * count;
+      const pxPerSec = setWidth / totalCycleSec;
+      heroPanX = (heroPanX + pxPerSec * dt) % setWidth;
+      heroPanTrack.style.transform = `translate3d(${(-heroPanX).toFixed(2)}px, 0, 0)`;
+    }
+
+    heroPanRafId = window.requestAnimationFrame(tickHeroPan);
+  }
+
+  function startHeroPan() {
+    stopHeroPan();
+    if (!heroPanTrack || activeView !== "home" || document.hidden || !isPortraitHomeMode()) return;
+    heroPanLastTime = performance.now();
+    heroPanRafId = window.requestAnimationFrame(tickHeroPan);
+  }
+
+  function syncHomeMode() {
+    const portrait = isPortraitHomeMode();
+    document.body.classList.toggle("home-portrait-scroll", portrait);
+
+    if (activeView !== "home" || document.hidden) {
+      stopHeroRotation();
+      stopHeroPan();
+      return;
+    }
+
+    if (portrait) {
+      stopHeroRotation();
+      startHeroPan();
+    } else {
+      stopHeroPan();
+      startHeroRotation();
+    }
+  }
+
   function startHeroRotation() {
     stopHeroRotation();
-    if (heroImgEls.length <= 1 || activeView !== "home" || document.hidden) return;
+    if (heroImgEls.length <= 1 || activeView !== "home" || document.hidden || isPortraitHomeMode()) return;
     const interval = data.artist.heroIntervalMs || 5000;
     heroTimerId = window.setInterval(() => {
       heroImgEls[heroIndex].classList.remove("is-visible");
@@ -610,13 +696,20 @@
     });
 
     window.addEventListener("hashchange", syncViewFromHash);
-    window.addEventListener("resize", measureStrips);
-    window.addEventListener("load", measureStrips);
+    window.addEventListener("resize", () => {
+      syncHomeMode();
+      measureStrips();
+    });
+    window.addEventListener("load", () => {
+      syncHomeMode();
+      measureStrips();
+    });
     document.addEventListener("visibilitychange", () => {
       if (document.hidden) {
         stopHeroRotation();
+        stopHeroPan();
       } else {
-        if (activeView === "home") startHeroRotation();
+        syncHomeMode();
         if (shouldAutoDrift()) requestRenderLoop();
       }
     });
@@ -640,11 +733,7 @@
       link.classList.toggle("is-active", link.dataset.view === nextView);
     });
 
-    if (nextView === "home") {
-      startHeroRotation();
-    } else {
-      stopHeroRotation();
-    }
+    syncHomeMode();
 
     if (nextView === "works") {
       // Measure once visible to lay out exact ring coordinates, then start drift & gentle background preload

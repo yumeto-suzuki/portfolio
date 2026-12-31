@@ -253,6 +253,44 @@ body[data-active-view="home"] .rail-link:hover {
   filter: brightness(1.04);
 }
 
+/* Portrait / Mobile Home Mode: continuous right-to-left horizontal scroll (5s per image) */
+.home-pan-track {
+  position: absolute;
+  top: 0;
+  left: 0;
+  height: 100%;
+  display: none;
+  align-items: stretch;
+  width: max-content;
+  will-change: transform;
+  pointer-events: none;
+}
+
+.home-pan-set {
+  display: flex;
+  align-items: stretch;
+  height: 100%;
+  flex: 0 0 auto;
+}
+
+.home-pan-img {
+  display: block;
+  height: 100%;
+  width: auto;
+  max-width: none;
+  flex: 0 0 auto;
+  object-fit: cover;
+  -webkit-user-drag: none;
+}
+
+body.home-portrait-scroll .home-hero-img {
+  display: none;
+}
+
+body.home-portrait-scroll .home-pan-track {
+  display: flex;
+}
+
 /* --------------------------------------------------------------------------
    Works Page: Vertical Stack of Seamless Manual Horizontal Loop Strips
    -------------------------------------------------------------------------- */
