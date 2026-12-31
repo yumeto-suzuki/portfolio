@@ -45,12 +45,15 @@
   let heroTimerId = null;
   let stripRows = [];
   let stripResizeObserver = null;
+  let preloadQueueTimer = null;
   let rafId = null;
   let lastFrameTime = 0;
   let lastVerticalScroll = 0;
   let hoveredRow = null;
   let lightboxList = [];
   let lightboxIndex = -1;
+
+  const TILE_GAP = 2;
 
   function clamp(v, min, max) {
     return Math.max(min, Math.min(max, v));
@@ -103,49 +106,115 @@
     }
   }
 
-  function createStripSet(series, rowWorks, tileRefs) {
-    const setEl = document.createElement("div");
-    setEl.className = "strip-set";
-    const eagerAll = rowWorks.length < 10;
-
-    rowWorks.forEach((work, workIdx) => {
-      const tileBtn = document.createElement("button");
-      tileBtn.type = "button";
-      tileBtn.className = `strip-tile aspect-${work.aspect}`;
-      if (work.w && work.h) {
-        tileBtn.style.aspectRatio = `${work.w} / ${work.h}`;
-      }
-      tileBtn.dataset.seriesIndex = String(workIdx);
-      tileBtn.setAttribute("aria-label", work.title || series.title);
-
-      const img = document.createElement("img");
-      img.className = "strip-img";
-      img.src = work.src;
-      img.alt = work.title || series.title;
-      // Short series (<10 items) load eagerly across all clones; longer series eager-load seam boundaries
-      const isNearSeam = eagerAll || workIdx < 6 || workIdx >= rowWorks.length - 4;
-      img.loading = isNearSeam ? "eager" : "lazy";
-      img.decoding = "async";
-      img.draggable = false;
-
-      tileBtn.appendChild(img);
-      setEl.appendChild(tileBtn);
-      tileRefs.push({ tileBtn, img });
-    });
-
-    return setEl;
+  function getWorkAspectRatio(work) {
+    if (work.w && work.h) return work.w / work.h;
+    if (work.aspect === "portrait") return 3 / 4;
+    if (work.aspect === "square") return 1;
+    return 3 / 2;
   }
 
-  function ensureSufficientSets(row) {
-    if (!row.setWidth || row.setWidth <= 0) return;
+  function createTileItem(series, work, workIdx, eager) {
+    const tileBtn = document.createElement("button");
+    tileBtn.type = "button";
+    tileBtn.className = "strip-tile";
+    tileBtn.dataset.seriesIndex = String(workIdx);
+    tileBtn.setAttribute("aria-label", work.title || series.title);
+
+    const img = document.createElement("img");
+    img.className = "strip-img";
+    img.src = work.src;
+    img.alt = work.title || series.title;
+    img.loading = eager ? "eager" : "lazy";
+    img.decoding = "async";
+    img.draggable = false;
+
+    tileBtn.appendChild(img);
+    return {
+      tileBtn,
+      img,
+      work,
+      ratio: getWorkAspectRatio(work),
+      baseX: 0,
+      width: 0,
+      visible: true
+    };
+  }
+
+  function layoutRowRing(row) {
+    const rowH = row.rowEl.clientHeight || 220;
     const vpWidth = row.rowEl.clientWidth || window.innerWidth;
-    // Always keep enough duplicated sets to cover viewport + 2 full wrap cycles at any screen width
-    const neededSets = Math.max(2, Math.ceil(vpWidth / row.setWidth) + 2);
-    while (row.setCount < neededSets) {
-      const setEl = createStripSet(row.series, row.rowWorks, row.tileRefs);
-      row.trackEl.appendChild(setEl);
-      row.setCount += 1;
+
+    // Compute exact single-cycle width and max tile width at current row height
+    let singleCycleWidth = 0;
+    let maxTileW = 0;
+    for (let i = 0; i < row.rowWorks.length; i++) {
+      const w = Math.max(40, Math.round(rowH * getWorkAspectRatio(row.rowWorks[i])));
+      singleCycleWidth += w + TILE_GAP;
+      if (w > maxTileW) maxTileW = w;
     }
+    if (singleCycleWidth <= 0) return;
+
+    // Ensure total ring width strictly exceeds viewport + 2 tile buffers so no tile ever wraps while visible
+    const minRingWidth = vpWidth + maxTileW * 2 + 320;
+    const neededCycles = Math.max(1, Math.ceil(minRingWidth / singleCycleWidth));
+    const eagerAll = row.rowWorks.length < 10;
+
+    // Rebuild tile list only if cycle count changed (e.g. initial build or drastic resize)
+    if (row.cycleCount !== neededCycles) {
+      row.trackEl.innerHTML = "";
+      row.tiles = [];
+      row.cycleCount = neededCycles;
+
+      for (let c = 0; c < neededCycles; c++) {
+        for (let i = 0; i < row.rowWorks.length; i++) {
+          const isNearStartOrEnd =
+            eagerAll || (c === 0 && i < 6) || (c === neededCycles - 1 && i >= row.rowWorks.length - 4);
+          const tile = createTileItem(row.series, row.rowWorks[i], i, isNearStartOrEnd);
+          row.trackEl.appendChild(tile.tileBtn);
+          row.tiles.push(tile);
+        }
+      }
+    }
+
+    // Assign exact integer positions along the seamless ring (zero subpixel drift)
+    let cursor = 0;
+    let widest = 0;
+    for (let i = 0; i < row.tiles.length; i++) {
+      const tile = row.tiles[i];
+      const w = Math.max(40, Math.round(rowH * tile.ratio));
+      tile.width = w;
+      tile.baseX = cursor;
+      tile.tileBtn.style.width = `${w}px`;
+      cursor += w + TILE_GAP;
+      if (w > widest) widest = w;
+    }
+
+    row.totalWidth = cursor;
+    row.maxTileWidth = widest;
+  }
+
+  function startGentleBackgroundPreload() {
+    if (preloadQueueTimer !== null) return;
+    const lazyImgs = [];
+    stripRows.forEach((row) => {
+      row.tiles.forEach((t) => {
+        if (t.img.loading === "lazy") lazyImgs.push(t.img);
+      });
+    });
+    if (!lazyImgs.length) return;
+
+    let idx = 0;
+    preloadQueueTimer = window.setInterval(() => {
+      if (activeView !== "works" || document.hidden) return;
+      const batchEnd = Math.min(idx + 2, lazyImgs.length);
+      for (; idx < batchEnd; idx++) {
+        lazyImgs[idx].loading = "eager";
+      }
+      if (idx >= lazyImgs.length) {
+        window.clearInterval(preloadQueueTimer);
+        preloadQueueTimer = null;
+      }
+    }, 120);
   }
 
   function buildWorksStrips() {
@@ -156,21 +225,12 @@
       const rowWorks = data.works.filter((w) => w.seriesId === series.id);
       if (!rowWorks.length) return;
 
-      // Initial duplicated sets (dynamically expanded in measureStrips if viewport is wider)
-      const initialSets = rowWorks.length >= 10 ? 2 : 5;
-
       const rowEl = document.createElement("div");
       rowEl.className = "strip-row";
       rowEl.dataset.seriesId = series.id;
 
       const trackEl = document.createElement("div");
       trackEl.className = "strip-track";
-
-      const tileRefs = [];
-
-      for (let rep = 0; rep < initialSets; rep++) {
-        trackEl.appendChild(createStripSet(series, rowWorks, tileRefs));
-      }
 
       const labelEl = document.createElement("span");
       labelEl.className = "strip-hover-label";
@@ -180,21 +240,21 @@
       rowEl.appendChild(labelEl);
       worksStrips.appendChild(rowEl);
 
-      // Stagger initial manual offset per row so compositions feel organic
+      // Stagger initial offset per row
       const initialOffset = rowIdx === 0 ? 0 : (rowIdx * 170) % 420;
       const rowState = {
         rowEl,
         trackEl,
-        firstSetEl: trackEl.querySelector(".strip-set"),
-        tileRefs,
+        tiles: [],
         series,
         rowWorks,
         seriesTitle: series.title,
-        setCount: initialSets,
+        cycleCount: 0,
+        totalWidth: 0,
+        maxTileWidth: 0,
         direction: series.direction || 1,
         speed: series.speed || 0.24,
         autoSpeed: series.autoSpeed || 4.5,
-        setWidth: 0,
         currentX: initialOffset,
         targetX: initialOffset,
         isDragging: false,
@@ -210,9 +270,7 @@
     if (typeof ResizeObserver !== "undefined") {
       if (stripResizeObserver) stripResizeObserver.disconnect();
       stripResizeObserver = new ResizeObserver(() => measureStrips());
-      stripRows.forEach((row) => {
-        if (row.firstSetEl) stripResizeObserver.observe(row.firstSetEl);
-      });
+      stripResizeObserver.observe(worksScroller);
     }
   }
 
@@ -311,10 +369,7 @@
      ======================================================================== */
   function measureStrips() {
     stripRows.forEach((row) => {
-      if (row.firstSetEl) {
-        row.setWidth = row.firstSetEl.getBoundingClientRect().width;
-        ensureSufficientSets(row);
-      }
+      layoutRowRing(row);
       renderRow(row);
     });
   }
@@ -369,38 +424,53 @@
   }
 
   function renderRow(row) {
-    if (!row.setWidth || row.setWidth <= 0) return;
+    const totalW = row.totalWidth;
+    if (!totalW || totalW <= 0) return;
 
-    // Seamless infinite wrap within [0, setWidth)
-    const wrapped = ((row.currentX % row.setWidth) + row.setWidth) % row.setWidth;
-    row.trackEl.style.transform = `translate3d(${(-wrapped).toFixed(2)}px, 0, 0)`;
-
-    if (prefersReducedMotion) return;
-
-    // Subtle clamped inner parallax per visible tile (zero edge gaps guaranteed)
-    const vpWidth = row.rowEl.clientWidth || 1;
+    const vpWidth = row.rowEl.clientWidth || window.innerWidth;
     const vpCenter = vpWidth * 0.5;
+    const wrapThreshold = totalW - row.maxTileWidth - 160;
+    const preloadMargin = vpWidth * 1.5;
 
-    for (let i = 0; i < row.tileRefs.length; i++) {
-      const { tileBtn, img } = row.tileRefs[i];
-      const tileLeft = tileBtn.offsetLeft - wrapped;
-      const tileW = tileBtn.offsetWidth;
+    for (let i = 0; i < row.tiles.length; i++) {
+      const tile = row.tiles[i];
 
-      // Sliding preload: gently promote tiles within 1 viewport width on either side
-      if (tileLeft + tileW > -vpWidth && tileLeft < vpWidth * 2) {
-        if (img.loading === "lazy") {
-          img.loading = "eager";
+      // Exact per-tile ring position: never wraps while anywhere near the viewport
+      let x = ((tile.baseX - row.currentX) % totalW + totalW) % totalW;
+      if (x > wrapThreshold) {
+        x -= totalW;
+      }
+
+      // Gently eager-load tiles approaching either edge of the viewport
+      if (x + tile.width > -preloadMargin && x < vpWidth + preloadMargin) {
+        if (tile.img.loading === "lazy") {
+          tile.img.loading = "eager";
         }
       }
 
-      if (tileLeft + tileW < -80 || tileLeft > vpWidth + 80) continue;
+      const isVisible = x + tile.width > -80 && x < vpWidth + 80;
+      if (!isVisible) {
+        if (tile.visible) {
+          tile.visible = false;
+          tile.tileBtn.style.visibility = "hidden";
+        }
+        continue;
+      }
 
-      const tileCenter = tileLeft + tileW * 0.5;
-      const norm = clamp((tileCenter - vpCenter) / (vpWidth * 0.65), -1, 1);
-      // Scale is 1.10 -> 5% overhang per side -> safely clamp within 4.0%
-      const maxShift = tileW * 0.04;
-      const shift = clamp(norm * -14, -maxShift, maxShift);
-      img.style.transform = `translate3d(${shift.toFixed(2)}px, 0, 0) scale(1.1)`;
+      if (!tile.visible) {
+        tile.visible = true;
+        tile.tileBtn.style.visibility = "visible";
+      }
+
+      tile.tileBtn.style.transform = `translate3d(${x.toFixed(2)}px, 0, 0)`;
+
+      if (!prefersReducedMotion) {
+        const tileCenter = x + tile.width * 0.5;
+        const norm = clamp((tileCenter - vpCenter) / (vpWidth * 0.65), -1, 1);
+        const maxShift = tile.width * 0.04;
+        const shift = clamp(norm * -14, -maxShift, maxShift);
+        tile.img.style.transform = `translate3d(${shift.toFixed(2)}px, 0, 0) scale(1.1)`;
+      }
     }
   }
 
@@ -577,9 +647,10 @@
     }
 
     if (nextView === "works") {
-      // Measure once visible to ensure accurate setWidth, then start gentle drift
+      // Measure once visible to lay out exact ring coordinates, then start drift & gentle background preload
       window.requestAnimationFrame(() => {
         measureStrips();
+        startGentleBackgroundPreload();
         if (shouldAutoDrift()) requestRenderLoop();
       });
     } else if (nextView === "archive" || nextView === "profile") {
