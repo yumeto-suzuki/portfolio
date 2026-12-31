@@ -21,7 +21,8 @@ window.PORTFOLIO_DATA = {
   series: [
     { id: "aura", title: "Aura", direction: 1, speed: 0.24, autoSpeed: 4.0 },
     { id: "enable-expand", title: "Enable Expand", direction: -1, speed: 0.28, autoSpeed: 5.5 },
-    { id: "stream", title: "Stream", direction: 1, speed: 0.24, autoSpeed: 4.5 }
+    { id: "stream", title: "Stream", direction: 1, speed: 0.24, autoSpeed: 4.5 },
+    { id: "breathless-moment", title: "息を呑む刹那", direction: -1, speed: 0.26, autoSpeed: 5.0 }
   ],
 
   works: [
@@ -112,7 +113,13 @@ window.PORTFOLIO_DATA = {
     { id: "st-38", seriesId: "stream", title: "Stream", year: "", src: "assets/images/stream/_RAW9373.jpg", aspect: "landscape", w: 2048, h: 1365 },
     { id: "st-39", seriesId: "stream", title: "Stream", year: "", src: "assets/images/stream/_RAW9378.jpg", aspect: "landscape", w: 2048, h: 1365 },
     { id: "st-40", seriesId: "stream", title: "Stream", year: "", src: "assets/images/stream/_RAW9393.jpg", aspect: "landscape", w: 2048, h: 1365 },
-    { id: "st-41", seriesId: "stream", title: "Stream", year: "", src: "assets/images/stream/_RAW9413.jpg", aspect: "landscape", w: 2048, h: 1365 }
+    { id: "st-41", seriesId: "stream", title: "Stream", year: "", src: "assets/images/stream/_RAW9413.jpg", aspect: "landscape", w: 2048, h: 1365 },
+
+    // Series 4: 息を呑む刹那 (4 works)
+    { id: "bm-01", seriesId: "breathless-moment", title: "息を呑む刹那", year: "", src: "assets/images/breathless-moment/iti.jpg", aspect: "landscape", w: 2048, h: 1365 },
+    { id: "bm-02", seriesId: "breathless-moment", title: "息を呑む刹那", year: "", src: "assets/images/breathless-moment/ni.jpg", aspect: "landscape", w: 2048, h: 1365 },
+    { id: "bm-03", seriesId: "breathless-moment", title: "息を呑む刹那", year: "", src: "assets/images/breathless-moment/san.jpg", aspect: "portrait", w: 1365, h: 2048 },
+    { id: "bm-04", seriesId: "breathless-moment", title: "息を呑む刹那", year: "", src: "assets/images/breathless-moment/yon.jpg", aspect: "portrait", w: 1365, h: 2048 }
   ],
 
   archive: {
