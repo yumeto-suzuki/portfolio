@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>YUMETO SUZUKI</title>
+  <meta name="description" content="鈴木 夢士（Yumeto Suzuki）のポートフォリオ。">
+  <meta name="theme-color" content="#080809">
+
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@300;400&family=Inter:wght@300;400&family=Noto+Sans+JP:wght@300;400&family=Shippori+Mincho:wght@400&display=swap" rel="stylesheet">
+
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body data-active-view="home">
+  <!-- 大きく控えめな暗室フィルム粒子テクスチャ -->
+  <div class="grain-layer" aria-hidden="true"></div>
+
+  <!-- 全ページ位置固定のサイドナビゲーション（PC：左縦組み / モバイル：上部固定） -->
+  <aside class="side-rail" aria-label="サイトナビゲーション">
+    <button type="button" class="brand-mark" data-view="home" aria-label="トップページへ戻る">
+      <span id="rail-artist-en">YUMETO SUZUKI</span>
+    </button>
+
+    <nav class="rail-nav" aria-label="メインメニュー">
+      <button type="button" class="rail-link" data-view="works">works</button>
+      <button type="button" class="rail-link" data-view="archive">archive</button>
+      <button type="button" class="rail-link" data-view="profile">profile</button>
+    </nav>
+
+    <div class="rail-spacer" aria-hidden="true"></div>
+  </aside>
+
+  <!-- 右側メインステージ（左レールは固定のまま、このエリアのみ切り替わる） -->
+  <main class="stage">
+    <!-- 1ページ目：Home（フルブリード作品スライドショー） -->
+    <section id="view-home" class="stage-view is-active" aria-label="トップ作品">
+      <div class="home-frame-wrap">
+        <button type="button" class="home-photo-btn" id="home-photo-btn" aria-label="作品一覧を開く">
+          <!-- JavaScriptでクロスフェード用の画像を配置 -->
+        </button>
+      </div>
+    </section>
+
+    <!-- Works ページ：縦長・手動横ループのフィルムストリップ構成 -->
+    <section id="view-works" class="stage-view" aria-hidden="true" aria-label="作品一覧">
+      <div id="works-scroller" class="works-scroller" tabindex="0">
+        <div id="works-strips" class="works-strips">
+          <!-- JavaScriptでシリーズごとの横ループ行を構築 -->
+        </div>
+      </div>
+    </section>
+
+    <!-- Archive ページ（実績のみ掲載） -->
+    <section id="view-archive" class="stage-view stage-scroll-page" aria-hidden="true" aria-label="実績">
+      <div class="page-inner" id="archive-content"></div>
+    </section>
+
+    <!-- Profile ページ（プロフィール・SNSリンクはこの個別ページにのみ掲載） -->
+    <section id="view-profile" class="stage-view stage-scroll-page" aria-hidden="true" aria-label="プロフィール">
+      <div class="page-inner" id="profile-content"></div>
+    </section>
+  </main>
+
+  <!-- 拡大鑑賞ビュー（ライトボックス：極小テキストのみ） -->
+  <div id="lightbox" class="lightbox" role="dialog" aria-modal="true" aria-hidden="true" aria-label="作品拡大表示">
+    <button type="button" class="lb-close" id="lb-close" aria-label="閉じる">close</button>
+    <button type="button" class="lb-nav lb-prev" id="lb-prev" aria-label="前の作品">‹</button>
+    <button type="button" class="lb-nav lb-next" id="lb-next" aria-label="次の作品">›</button>
+
+    <figure class="lb-stage">
+      <img id="lb-img" class="lb-img" src="" alt="">
+    </figure>
+
+    <div class="lb-edge-meta">
+      <span id="lb-title"></span>
+      <span id="lb-counter"></span>
+    </div>
+  </div>
+
+  <script src="js/data.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>

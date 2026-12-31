@@ -1,0 +1,776 @@
+/* ==========================================================================
+   Obsidian Quiet Photography Portfolio
+   - Deeper darkroom ground (#080809) with larger, ultra-subtle film grain
+   - Fixed-position left navigation rail identical across Home / Works / Archive / Profile
+   - Home: single large quiet photograph transforming into Works
+   - Works: Yoshihiko Ueda-inspired vertical stack of seamless manual horizontal loops
+   - Minimal text & captions; Profile and SNS live strictly on the Profile page
+   ========================================================================== */
+
+:root {
+  --bg-base: #080809;
+  --bg-deep: #050506;
+  --ink-primary: #c2c0ba;
+  --ink-bright: #e0ded8;
+  --ink-secondary: #82807b;
+  --ink-muted: #565552;
+  --line-subtle: rgba(206, 204, 199, 0.09);
+  --line-strong: rgba(206, 204, 199, 0.28);
+
+  --rail-width: 82px;
+
+  --font-serif: "Cormorant Garamond", "Shippori Mincho", "Times New Roman", serif;
+  --font-ja-serif: "Shippori Mincho", "Yu Mincho", "Hiragino Mincho ProN", serif;
+  --font-sans: "Inter", "Noto Sans JP", -apple-system, BlinkMacSystemFont, sans-serif;
+
+  --ease-quiet: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  background-color: var(--bg-base);
+  color: var(--ink-primary);
+  font-family: var(--font-sans);
+  font-weight: 300;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  overflow: hidden;
+}
+
+::selection {
+  background: rgba(206, 204, 199, 0.18);
+  color: var(--ink-bright);
+}
+
+button {
+  font: inherit;
+  color: inherit;
+  background: none;
+  border: none;
+  padding: 0;
+  cursor: pointer;
+}
+
+a {
+  color: inherit;
+  text-decoration: none;
+}
+
+/* --------------------------------------------------------------------------
+   Larger, Softer, Very Subtle Darkroom Grain
+   -------------------------------------------------------------------------- */
+.grain-layer {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 95;
+  opacity: 0.018;
+  background-size: 380px 380px;
+  background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 240 240' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.40' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+}
+
+/* --------------------------------------------------------------------------
+   Fixed Left Navigation Rail (Identical Position Across All Pages)
+   -------------------------------------------------------------------------- */
+.side-rail {
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: var(--rail-width);
+  height: 100vh;
+  background: var(--bg-base);
+  border-right: 1px solid var(--line-subtle);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-start;
+  padding-top: 38px;
+  gap: 112px;
+  z-index: 60;
+  isolation: isolate;
+  user-select: none;
+  transition: background-color 0.45s var(--ease-quiet), border-color 0.45s var(--ease-quiet);
+}
+
+/* Home表示時：左ナビ領域を少し暗い半透明にし、背面の写真がうっすら透けて見えるように */
+body[data-active-view="home"] .side-rail {
+  background: rgba(6, 6, 7, 0.62);
+  border-right-color: rgba(220, 218, 212, 0.12);
+}
+
+body[data-active-view="home"] .brand-mark {
+  color: rgba(234, 232, 226, 0.92);
+}
+
+body[data-active-view="home"] .rail-link {
+  color: rgba(206, 204, 198, 0.78);
+}
+
+body[data-active-view="home"] .rail-link:hover {
+  color: var(--ink-bright);
+}
+
+.brand-mark {
+  writing-mode: vertical-rl;
+  transform: rotate(180deg);
+  font-family: var(--font-serif);
+  font-size: 0.92rem;
+  font-weight: 400;
+  letter-spacing: 0.3em;
+  color: var(--ink-primary);
+  padding: 6px 4px;
+  transition: color 0.4s var(--ease-quiet);
+}
+
+.brand-mark:hover {
+  color: var(--ink-bright);
+}
+
+.rail-nav {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 28px;
+}
+
+.rail-link {
+  writing-mode: vertical-rl;
+  transform: rotate(180deg);
+  font-size: 0.68rem;
+  letter-spacing: 0.22em;
+  text-transform: lowercase;
+  color: var(--ink-secondary);
+  position: relative;
+  padding: 4px 6px;
+  transition: color 0.35s var(--ease-quiet);
+}
+
+.rail-link:hover,
+.rail-link.is-active {
+  color: var(--ink-bright);
+}
+
+.rail-link.is-active::after {
+  content: "";
+  position: absolute;
+  left: -4px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 1px;
+  height: 18px;
+  background: var(--ink-primary);
+}
+
+.rail-spacer {
+  height: 24px;
+}
+
+/* --------------------------------------------------------------------------
+   Main Stage Container (Home is full-bleed; other pages sit right of rail)
+   -------------------------------------------------------------------------- */
+.stage {
+  position: fixed;
+  inset: 0;
+  background: var(--bg-base);
+  overflow: hidden;
+}
+
+.stage-view {
+  position: absolute;
+  top: 0;
+  left: var(--rail-width);
+  right: 0;
+  bottom: 0;
+  background: var(--bg-base);
+  clip-path: inset(0);
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  z-index: 1;
+  transition: opacity 0.22s ease, visibility 0.22s;
+}
+
+.stage-view.is-active {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+  z-index: 2;
+  transition: opacity 0.45s var(--ease-quiet), visibility 0.45s;
+}
+
+/* --------------------------------------------------------------------------
+   Page 1: Home (Edge-to-Edge Full-Bleed Cover Photograph -> Transforms into Works)
+   -------------------------------------------------------------------------- */
+#view-home {
+  inset: 0;
+  padding: 0;
+  clip-path: none;
+}
+
+.home-frame-wrap {
+  width: 100%;
+  height: 100%;
+}
+
+.home-photo-btn {
+  position: relative;
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  cursor: pointer;
+}
+
+.home-hero-img {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center;
+  opacity: 0;
+  transition: opacity 1.35s var(--ease-quiet), filter 0.7s var(--ease-quiet);
+  -webkit-user-drag: none;
+  pointer-events: none;
+}
+
+.home-hero-img.is-visible {
+  opacity: 1;
+}
+
+.home-photo-btn:hover .home-hero-img.is-visible {
+  filter: brightness(1.04);
+}
+
+/* --------------------------------------------------------------------------
+   Works Page: Vertical Stack of Seamless Manual Horizontal Loop Strips
+   -------------------------------------------------------------------------- */
+.works-scroller {
+  width: 100%;
+  height: 100%;
+  overflow-y: auto;
+  overflow-x: hidden;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(206, 204, 199, 0.14) transparent;
+  outline: none;
+  user-select: none;
+}
+
+.works-scroller::-webkit-scrollbar {
+  width: 5px;
+}
+
+.works-scroller::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.works-scroller::-webkit-scrollbar-thumb {
+  background: rgba(206, 204, 199, 0.14);
+}
+
+.works-strips {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 0;
+  min-height: 100%;
+}
+
+.strip-row {
+  position: relative;
+  width: 100%;
+  height: clamp(220px, 31vh, 300px);
+  overflow: hidden;
+  background: var(--bg-deep);
+  cursor: grab;
+  touch-action: pan-y;
+}
+
+.strip-row.is-dragging {
+  cursor: grabbing;
+}
+
+.strip-track {
+  display: flex;
+  align-items: stretch;
+  height: 100%;
+  will-change: transform;
+}
+
+.strip-set {
+  display: flex;
+  align-items: stretch;
+  height: 100%;
+  flex: 0 0 auto;
+}
+
+.strip-tile {
+  position: relative;
+  height: 100%;
+  flex: 0 0 auto;
+  margin-right: 2px;
+  overflow: hidden;
+  background: #060607;
+  display: block;
+}
+
+.strip-tile.aspect-landscape {
+  aspect-ratio: 3 / 2;
+}
+
+.strip-tile.aspect-portrait {
+  aspect-ratio: 3 / 4;
+}
+
+.strip-tile.aspect-square {
+  aspect-ratio: 1 / 1;
+}
+
+.strip-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+  transform: translate3d(0, 0, 0) scale(1.1);
+  will-change: transform;
+  transition: filter 0.45s var(--ease-quiet);
+  pointer-events: none;
+  -webkit-user-drag: none;
+}
+
+.strip-tile:hover .strip-img {
+  filter: brightness(1.07);
+}
+
+/* Minimal series title appears quietly only on row hover */
+.strip-hover-label {
+  position: absolute;
+  left: 22px;
+  bottom: 14px;
+  font-family: var(--font-serif);
+  font-size: 0.88rem;
+  letter-spacing: 0.14em;
+  color: rgba(232, 230, 224, 0.82);
+  text-shadow: 0 1px 12px rgba(0, 0, 0, 0.85);
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.4s var(--ease-quiet);
+  z-index: 5;
+}
+
+.strip-row:hover .strip-hover-label {
+  opacity: 1;
+}
+
+/* --------------------------------------------------------------------------
+   Individual Pages: Archive & Profile
+   -------------------------------------------------------------------------- */
+.stage-scroll-page {
+  overflow-y: auto;
+  user-select: text;
+}
+
+.page-inner {
+  max-width: 820px;
+  margin: 0 auto;
+  padding: 84px 64px 104px;
+}
+
+.page-heading {
+  font-family: var(--font-serif);
+  font-weight: 300;
+  font-size: 1.55rem;
+  letter-spacing: 0.2em;
+  text-transform: lowercase;
+  color: var(--ink-bright);
+  margin: 0 0 56px;
+  padding-bottom: 18px;
+  border-bottom: 1px solid var(--line-subtle);
+}
+
+/* Archive Lists */
+.archive-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 48px;
+}
+
+.archive-group-title {
+  font-size: 0.66rem;
+  letter-spacing: 0.22em;
+  text-transform: lowercase;
+  color: var(--ink-muted);
+  margin: 0 0 18px;
+}
+
+.archive-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.archive-row {
+  display: grid;
+  grid-template-columns: 64px 1fr;
+  gap: 20px;
+  align-items: baseline;
+}
+
+.archive-year {
+  font-family: var(--font-serif);
+  font-size: 0.92rem;
+  letter-spacing: 0.08em;
+  color: var(--ink-muted);
+}
+
+.archive-entry-title {
+  font-family: var(--font-ja-serif);
+  font-size: 0.88rem;
+  color: var(--ink-primary);
+  margin-right: 12px;
+}
+
+.archive-entry-sub {
+  font-size: 0.76rem;
+  color: var(--ink-secondary);
+}
+
+/* Profile Page */
+.profile-name-block {
+  margin-bottom: 36px;
+}
+
+.profile-name-ja {
+  font-family: var(--font-ja-serif);
+  font-weight: 400;
+  font-size: 1.15rem;
+  letter-spacing: 0.28em;
+  color: var(--ink-bright);
+  margin: 0 0 6px;
+}
+
+.profile-name-en {
+  font-family: var(--font-serif);
+  font-size: 0.94rem;
+  letter-spacing: 0.22em;
+  color: var(--ink-secondary);
+  margin: 0;
+}
+
+.profile-grid {
+  display: grid;
+  grid-template-columns: 1.3fr 0.85fr;
+  gap: 64px;
+}
+
+.bio-ja p {
+  font-family: var(--font-ja-serif);
+  font-size: 0.86rem;
+  line-height: 2.15;
+  color: var(--ink-primary);
+  margin: 0 0 18px;
+}
+
+.bio-en {
+  margin-top: 28px;
+  padding-top: 24px;
+  border-top: 1px solid var(--line-subtle);
+}
+
+.bio-en p {
+  font-family: var(--font-serif);
+  font-size: 0.98rem;
+  line-height: 1.85;
+  color: var(--ink-secondary);
+  margin: 0 0 14px;
+}
+
+.profile-block {
+  margin-bottom: 38px;
+}
+
+.profile-label {
+  font-size: 0.65rem;
+  letter-spacing: 0.22em;
+  text-transform: lowercase;
+  color: var(--ink-muted);
+  margin: 0 0 16px;
+}
+
+.simple-list,
+.sns-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.simple-list li {
+  font-size: 0.8rem;
+  line-height: 1.9;
+  color: var(--ink-secondary);
+}
+
+.sns-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.sns-link-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  padding: 9px 0;
+  border-bottom: 1px solid var(--line-subtle);
+  transition: border-color 0.3s ease, color 0.3s ease;
+}
+
+.sns-link-row:hover {
+  border-bottom-color: var(--line-strong);
+  color: var(--ink-bright);
+}
+
+.sns-name {
+  font-size: 0.74rem;
+  letter-spacing: 0.16em;
+  text-transform: lowercase;
+  color: var(--ink-primary);
+}
+
+.sns-handle {
+  font-size: 0.72rem;
+  color: var(--ink-muted);
+}
+
+.page-copy {
+  margin-top: 68px;
+  font-size: 0.64rem;
+  letter-spacing: 0.14em;
+  color: var(--ink-muted);
+}
+
+/* --------------------------------------------------------------------------
+   Lightbox (Obsidian Minimal Detail Viewer)
+   -------------------------------------------------------------------------- */
+.lightbox {
+  position: fixed;
+  inset: 0;
+  background: var(--bg-deep);
+  z-index: 85;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 0.45s var(--ease-quiet), visibility 0.45s;
+}
+
+.lightbox.is-open {
+  opacity: 1;
+  visibility: visible;
+}
+
+.lb-stage {
+  margin: 0;
+  max-width: 80vw;
+  max-height: 78vh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.lb-img {
+  max-width: 80vw;
+  max-height: 78vh;
+  width: auto;
+  height: auto;
+  object-fit: contain;
+  display: block;
+  opacity: 0;
+  transition: opacity 0.4s var(--ease-quiet);
+}
+
+.lightbox.is-open .lb-img.is-loaded {
+  opacity: 1;
+}
+
+.lb-close {
+  position: fixed;
+  top: 28px;
+  right: 34px;
+  font-size: 0.68rem;
+  letter-spacing: 0.2em;
+  text-transform: lowercase;
+  color: var(--ink-secondary);
+  padding: 6px;
+  transition: color 0.3s ease;
+  z-index: 88;
+}
+
+.lb-close:hover {
+  color: var(--ink-bright);
+}
+
+.lb-nav {
+  position: fixed;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 54px;
+  height: 76px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 1.4rem;
+  color: var(--ink-muted);
+  transition: color 0.3s ease;
+  z-index: 88;
+}
+
+.lb-nav:hover {
+  color: var(--ink-bright);
+}
+
+.lb-prev {
+  left: 16px;
+}
+
+.lb-next {
+  right: 16px;
+}
+
+.lb-edge-meta {
+  position: fixed;
+  left: 34px;
+  right: 34px;
+  bottom: 26px;
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  font-family: var(--font-serif);
+  font-size: 0.88rem;
+  letter-spacing: 0.14em;
+  color: var(--ink-secondary);
+  pointer-events: none;
+}
+
+/* --------------------------------------------------------------------------
+   Responsive (Tablet & Mobile: Fixed Top Bar Across All Pages)
+   -------------------------------------------------------------------------- */
+@media (max-width: 860px) {
+  :root {
+    --rail-width: 0px;
+  }
+
+  .side-rail {
+    top: 0;
+    left: 0;
+    right: 0;
+    bottom: auto;
+    width: 100%;
+    height: 54px;
+    flex-direction: row;
+    justify-content: space-between;
+    padding: 0 20px;
+    border-right: none;
+    border-bottom: 1px solid var(--line-subtle);
+  }
+
+  .brand-mark,
+  .rail-link {
+    writing-mode: horizontal-tb;
+    transform: none;
+  }
+
+  .brand-mark {
+    font-size: 0.82rem;
+    letter-spacing: 0.16em;
+  }
+
+  .rail-nav {
+    flex-direction: row;
+    gap: 18px;
+  }
+
+  .rail-link {
+    font-size: 0.68rem;
+    letter-spacing: 0.14em;
+  }
+
+  .rail-link.is-active::after {
+    left: 0;
+    right: 0;
+    top: auto;
+    bottom: -2px;
+    transform: none;
+    width: auto;
+    height: 1px;
+  }
+
+  .rail-spacer {
+    display: none;
+  }
+
+  .stage {
+    inset: 0;
+  }
+
+  .stage-view {
+    top: 54px;
+    left: 0;
+    right: 0;
+    bottom: 0;
+  }
+
+  #view-home {
+    inset: 0;
+    padding: 0;
+  }
+
+  body[data-active-view="home"] .side-rail {
+    border-right: none;
+    border-bottom-color: rgba(220, 218, 212, 0.12);
+  }
+
+  .strip-row {
+    height: 185px;
+  }
+
+  .strip-hover-label {
+    display: none;
+  }
+
+  .page-inner {
+    padding: 40px 22px 72px;
+  }
+
+  .profile-grid {
+    grid-template-columns: 1fr;
+    gap: 40px;
+  }
+
+  .lb-stage,
+  .lb-img {
+    max-width: 90vw;
+    max-height: 72vh;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .strip-img {
+    transform: none !important;
+  }
+}
