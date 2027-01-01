@@ -1,11 +1,10 @@
 /**
- * Obsidian Minimal Photography Portfolio Controller
- * - Fixed navigation rail across Home / Works / Archive / Profile
- * - Home displays one large quiet photograph; clicking it or `works` transitions into Works
- * - Works: vertical stack of seamless infinite-loop horizontal filmstrips, strictly manual:
- *     1) Vertical page scroll drives gentle opposite-direction horizontal parallax across rows
- *     2) Direct horizontal drag / trackpad deltaX / Shift+wheel / Arrow keys loop each row infinitely
- *     3) Zero auto-scroll: stops cleanly whenever user stops interacting
+ * Obsidian Minimal Photography Portfolio Controller (Performance Optimized)
+ * - Unified single requestAnimationFrame loop with framerate-independent delta-time & exponential damping
+ * - On-demand view construction so Home never downloads offscreen Works images
+ * - Separated lightweight list thumbnails (srcset/sizes) vs untouched high-res lightbox originals
+ * - Per-tile circular ring buffer with IntersectionObserver offscreen pause & zero forced reflows
+ * - Deduplicated global pointer listeners, passive listeners, and sequential image decode preloading
  */
 (function () {
   "use strict";
@@ -13,7 +12,8 @@
   const data = window.PORTFOLIO_DATA;
   if (!data) return;
 
-  const prefersReducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const reducedMotionQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
+  let prefersReducedMotion = reducedMotionQuery.matches;
 
   // Views & DOM
   const views = {
@@ -39,28 +39,47 @@
   const lbPrev = document.getElementById("lb-prev");
   const lbNext = document.getElementById("lb-next");
 
+  // Constants
+  const TILE_GAP = 2;
+  const DAMPING_LAMBDA = 8.5; // Framerate-independent exponential smoothing rate (60Hz & 120Hz identical)
+
   // State
   let activeView = "home";
   let hasInitializedView = false;
   let viewTransitionTimer = null;
+
+  // Home state (constructs ONLY the active mode: landscape crossfade OR portrait pan)
+  let homeBuiltMode = null; // "landscape" | "portrait" | null
+  let heroSources = [];
   let heroImgEls = [];
-  let heroPanTrack = null;
-  let heroPanFirstSet = null;
-  let heroPanFirstImgs = [];
-  let heroPanX = 0;
-  let heroPanRafId = null;
-  let heroPanLastTime = 0;
   let heroIndex = 0;
   let heroTimerId = null;
+  let heroPanTrack = null;
+  let heroPanFirstSet = null;
+  let heroPanSetWidth = 0;
+  let heroPanX = 0;
+  let heroPanResizeObserver = null;
+
+  // Works state (constructed lazily on first entry into Works)
+  let worksBuilt = false;
   let stripRows = [];
   let stripResizeObserver = null;
-  let preloadQueueTimer = null;
-  let rafId = null;
-  let lastFrameTime = 0;
-  let lastVerticalScroll = 0;
+  let rowIntersectionObserver = null;
+  let activeDragRow = null;
   let hoveredRow = null;
+  let lastVerticalScroll = 0;
+  let preloadRunning = false;
+  let preloadQueue = [];
+
+  // Unified rAF loop state
+  let masterRafId = null;
+  let lastFrameTime = 0;
+
+  // Lightbox state
   let lightboxList = [];
   let lightboxIndex = -1;
+  let lbRequestId = 0;
+  let lbSwapTimer = null;
   let lbWheelAccum = 0;
   let lbWheelLockUntil = 0;
   let lbWheelResetTimer = null;
@@ -68,130 +87,195 @@
   let lbSwipeStartX = 0;
   let lbSwipeDeltaX = 0;
   let lbSuppressBackdropClose = false;
-
-  const TILE_GAP = 2;
+  const lbPreloadCache = new Set();
 
   function clamp(v, min, max) {
     return Math.max(min, Math.min(max, v));
-  }
-
-  /* ========================================================================
-     1. Build Views
-     ======================================================================== */
-  function buildSite() {
-    document.getElementById("rail-artist-en").textContent = data.artist.nameEn;
-
-    // Build Home full-bleed crossfade images (Desktop / Landscape)
-    const heroSources =
-      Array.isArray(data.artist.heroImages) && data.artist.heroImages.length > 0
-        ? data.artist.heroImages
-        : [data.artist.heroSrc || data.works[0].src];
-
-    homePhotoBtn.innerHTML = "";
-    heroImgEls = heroSources.map((src, idx) => {
-      const img = document.createElement("img");
-      img.className = `home-hero-img${idx === 0 ? " is-visible" : ""}`;
-      img.src = src;
-      img.alt = data.artist.nameEn;
-      img.decoding = "async";
-      img.draggable = false;
-      homePhotoBtn.appendChild(img);
-      return img;
-    });
-
-    // Build Home continuous horizontal scroll track (Mobile / Portrait)
-    heroPanTrack = document.createElement("div");
-    heroPanTrack.className = "home-pan-track";
-    heroPanFirstImgs = [];
-
-    for (let rep = 0; rep < 2; rep++) {
-      const setEl = document.createElement("div");
-      setEl.className = "home-pan-set";
-      heroSources.forEach((src) => {
-        const img = document.createElement("img");
-        img.className = "home-pan-img";
-        img.src = src;
-        img.alt = data.artist.nameEn;
-        img.decoding = "async";
-        img.draggable = false;
-        setEl.appendChild(img);
-        if (rep === 0) heroPanFirstImgs.push(img);
-      });
-      if (rep === 0) heroPanFirstSet = setEl;
-      heroPanTrack.appendChild(setEl);
-    }
-    homePhotoBtn.appendChild(heroPanTrack);
-
-    buildWorksStrips();
-    buildArchivePage();
-    buildProfilePage();
   }
 
   function isPortraitHomeMode() {
     return window.innerHeight > window.innerWidth || window.innerWidth <= 860;
   }
 
-  function stopHeroPan() {
-    if (heroPanRafId !== null) {
-      window.cancelAnimationFrame(heroPanRafId);
-      heroPanRafId = null;
-    }
+  /* ========================================================================
+     1. Image Variant Helpers (Originals Remain Untouched for Lightbox / 4K)
+     ======================================================================== */
+  function getWorkAspectRatio(work) {
+    if (work.w && work.h) return work.w / work.h;
+    if (work.aspect === "portrait") return 3 / 4;
+    if (work.aspect === "square") return 1;
+    return 3 / 2;
   }
 
-  function tickHeroPan(now) {
-    heroPanRafId = null;
-    if (activeView !== "home" || document.hidden || !isPortraitHomeMode()) return;
-
-    const dt = Math.min(Math.max((now - heroPanLastTime) / 1000, 0), 0.05);
-    heroPanLastTime = now;
-
-    const setWidth = heroPanFirstSet ? heroPanFirstSet.getBoundingClientRect().width : 0;
-    const count = heroPanFirstImgs.length;
-    if (setWidth > 0 && count > 0) {
-      const secPerImage = (data.artist.heroPanIntervalMs || 12000) / 1000;
-      const totalCycleSec = secPerImage * count;
-      const pxPerSec = setWidth / totalCycleSec;
-      heroPanX = (heroPanX + pxPerSec * dt) % setWidth;
-      heroPanTrack.style.transform = `translate3d(${(-heroPanX).toFixed(2)}px, 0, 0)`;
-    }
-
-    heroPanRafId = window.requestAnimationFrame(tickHeroPan);
+  function getHeroVariant1600(originalSrc) {
+    const clean = originalSrc.split("?")[0];
+    const match = clean.match(/^assets\/images\/(home-hero(?:-\d+)?)\.jpg$/);
+    return match ? `assets/images/hero/${match[1]}-1600.jpg` : null;
   }
 
-  function startHeroPan() {
-    stopHeroPan();
-    if (!heroPanTrack || activeView !== "home" || document.hidden || !isPortraitHomeMode()) return;
-    heroPanLastTime = performance.now();
-    heroPanRafId = window.requestAnimationFrame(tickHeroPan);
+  function getThumbVariants(work) {
+    const clean = work.src.split("?")[0];
+    const prefix = "assets/images/";
+    if (!clean.startsWith(prefix)) return null;
+    const rel = clean.slice(prefix.length);
+    const ratio = getWorkAspectRatio(work);
+    const smW = Math.max(120, Math.round(360 * ratio));
+    const mdW = Math.max(240, Math.round(640 * ratio));
+    return {
+      smSrc: `${prefix}thumbs-sm/${rel}`,
+      mdSrc: `${prefix}thumbs/${rel}`,
+      smW,
+      mdW
+    };
   }
 
-  function syncHomeMode() {
-    const portrait = isPortraitHomeMode();
-    document.body.classList.toggle("home-portrait-scroll", portrait);
-
-    if (activeView !== "home" || document.hidden) {
-      stopHeroRotation();
-      stopHeroPan();
-      return;
-    }
-
-    if (portrait) {
-      stopHeroRotation();
-      startHeroPan();
+  function applyHeroResponsiveAttrs(img, originalSrc, isPrimary, sizesAttr) {
+    const mdSrc = getHeroVariant1600(originalSrc);
+    img.decoding = "async";
+    img.draggable = false;
+    if (isPrimary) {
+      img.loading = "eager";
+      img.fetchPriority = "high";
     } else {
-      stopHeroPan();
-      startHeroRotation();
+      img.loading = "eager";
+      img.fetchPriority = "low";
+    }
+    if (mdSrc) {
+      img.srcset = `${mdSrc} 1600w, ${originalSrc} 3400w`;
+      img.sizes = sizesAttr;
+      img.src = mdSrc;
+    } else {
+      img.src = originalSrc;
+    }
+  }
+
+  /* ========================================================================
+     2. Build Lightweight Core & Mode-Specific Home DOM
+     ======================================================================== */
+  function buildSite() {
+    document.getElementById("rail-artist-en").textContent = data.artist.nameEn;
+
+    heroSources =
+      Array.isArray(data.artist.heroImages) && data.artist.heroImages.length > 0
+        ? data.artist.heroImages
+        : [data.artist.heroSrc || data.works[0].src];
+
+    buildArchivePage();
+    buildProfilePage();
+  }
+
+  function buildHomeForCurrentMode() {
+    const mode = isPortraitHomeMode() ? "portrait" : "landscape";
+    if (homeBuiltMode === mode) return;
+
+    // Tear down previous Home DOM so unused mode images occupy 0 DOM nodes & 0 decoded memory
+    stopHeroRotation();
+    if (heroPanResizeObserver) {
+      heroPanResizeObserver.disconnect();
+      heroPanResizeObserver = null;
+    }
+    homePhotoBtn.innerHTML = "";
+    heroImgEls = [];
+    heroPanTrack = null;
+    heroPanFirstSet = null;
+    heroPanSetWidth = 0;
+    homeBuiltMode = mode;
+
+    document.body.classList.toggle("home-portrait-scroll", mode === "portrait");
+
+    if (mode === "landscape") {
+      // Load 1st hero immediately with high priority; defer 2nd & 3rd slightly so LCP is uncontested
+      heroImgEls = heroSources.map((src, idx) => {
+        const img = document.createElement("img");
+        img.className = `home-hero-img${idx === heroIndex ? " is-visible" : ""}`;
+        img.alt = data.artist.nameEn;
+        if (idx === heroIndex) {
+          applyHeroResponsiveAttrs(img, src, true, "100vw");
+        } else {
+          img.dataset.pendingHeroSrc = src;
+        }
+        homePhotoBtn.appendChild(img);
+        return img;
+      });
+
+      // Stage remaining hero images cleanly after first paint
+      const hydrateOtherHeroes = () => {
+        if (homeBuiltMode !== "landscape") return;
+        heroImgEls.forEach((img) => {
+          const pending = img.dataset.pendingHeroSrc;
+          if (pending) {
+            delete img.dataset.pendingHeroSrc;
+            applyHeroResponsiveAttrs(img, pending, false, "100vw");
+          }
+        });
+      };
+      if ("requestIdleCallback" in window) {
+        window.requestIdleCallback(hydrateOtherHeroes, { timeout: 1200 });
+      } else {
+        window.setTimeout(hydrateOtherHeroes, 600);
+      }
+    } else {
+      // Portrait / Mobile mode: horizontal pan track (150vh covers 3:2 photo width at full height)
+      heroPanTrack = document.createElement("div");
+      heroPanTrack.className = "home-pan-track";
+
+      const updatePanWidth = () => {
+        if (heroPanFirstSet) {
+          heroPanSetWidth = heroPanFirstSet.getBoundingClientRect().width;
+        }
+      };
+
+      const repeatCount = prefersReducedMotion ? 1 : 2;
+      for (let rep = 0; rep < repeatCount; rep++) {
+        const setEl = document.createElement("div");
+        setEl.className = "home-pan-set";
+        heroSources.forEach((src, idx) => {
+          const img = document.createElement("img");
+          img.className = "home-pan-img";
+          img.alt = data.artist.nameEn;
+          applyHeroResponsiveAttrs(img, src, rep === 0 && idx === 0, "150vh");
+          if (rep === 0) {
+            img.addEventListener("load", updatePanWidth, { once: true, passive: true });
+          }
+          setEl.appendChild(img);
+        });
+        if (rep === 0) heroPanFirstSet = setEl;
+        heroPanTrack.appendChild(setEl);
+      }
+
+      homePhotoBtn.appendChild(heroPanTrack);
+      updatePanWidth();
+
+      if (typeof ResizeObserver !== "undefined" && heroPanFirstSet) {
+        heroPanResizeObserver = new ResizeObserver(updatePanWidth);
+        heroPanResizeObserver.observe(heroPanFirstSet);
+      }
     }
   }
 
   function startHeroRotation() {
     stopHeroRotation();
-    if (heroImgEls.length <= 1 || activeView !== "home" || document.hidden || isPortraitHomeMode()) return;
+    if (
+      heroImgEls.length <= 1 ||
+      activeView !== "home" ||
+      document.hidden ||
+      homeBuiltMode !== "landscape" ||
+      prefersReducedMotion
+    ) {
+      return;
+    }
     const interval = data.artist.heroIntervalMs || 5000;
     heroTimerId = window.setInterval(() => {
+      const nextIdx = (heroIndex + 1) % heroImgEls.length;
+      const nextImg = heroImgEls[nextIdx];
+      if (nextImg.dataset.pendingHeroSrc) {
+        const pending = nextImg.dataset.pendingHeroSrc;
+        delete nextImg.dataset.pendingHeroSrc;
+        applyHeroResponsiveAttrs(nextImg, pending, false, "100vw");
+      }
       heroImgEls[heroIndex].classList.remove("is-visible");
-      heroIndex = (heroIndex + 1) % heroImgEls.length;
-      heroImgEls[heroIndex].classList.add("is-visible");
+      heroIndex = nextIdx;
+      nextImg.classList.add("is-visible");
     }, interval);
   }
 
@@ -202,14 +286,46 @@
     }
   }
 
-  function getWorkAspectRatio(work) {
-    if (work.w && work.h) return work.w / work.h;
-    if (work.aspect === "portrait") return 3 / 4;
-    if (work.aspect === "square") return 1;
-    return 3 / 2;
+  function syncHomeMode() {
+    if (activeView !== "home") {
+      stopHeroRotation();
+      return;
+    }
+    buildHomeForCurrentMode();
+    if (document.hidden) {
+      stopHeroRotation();
+      return;
+    }
+    if (homeBuiltMode === "portrait") {
+      stopHeroRotation();
+      requestMasterLoop();
+    } else {
+      startHeroRotation();
+    }
   }
 
-  function createTileItem(series, work, workIdx, eager) {
+  /* ========================================================================
+     3. Works Strips: Lazy Construction, Ring Buffer, IntersectionObserver
+     ======================================================================== */
+  function assignThumbImage(tile, eager) {
+    if (tile.srcAssigned) return;
+    tile.srcAssigned = true;
+    const { img, work } = tile;
+    const variants = getThumbVariants(work);
+    const sizesVal = `${Math.max(120, tile.width || 300)}px`;
+
+    img.loading = eager ? "eager" : "lazy";
+    img.decoding = "async";
+    if (variants) {
+      img.srcset = `${variants.smSrc} ${variants.smW}w, ${variants.mdSrc} ${variants.mdW}w`;
+      img.sizes = sizesVal;
+      img.src = variants.smSrc;
+    } else {
+      img.src = work.src;
+    }
+  }
+
+  function createTileItem(series, work, workIdx) {
     const tileBtn = document.createElement("button");
     tileBtn.type = "button";
     tileBtn.className = "strip-tile";
@@ -218,11 +334,13 @@
 
     const img = document.createElement("img");
     img.className = "strip-img";
-    img.src = work.src;
     img.alt = work.title || series.title;
-    img.loading = eager ? "eager" : "lazy";
     img.decoding = "async";
     img.draggable = false;
+    if (work.w && work.h) {
+      img.width = work.w;
+      img.height = work.h;
+    }
 
     tileBtn.appendChild(img);
     return {
@@ -232,15 +350,18 @@
       ratio: getWorkAspectRatio(work),
       baseX: 0,
       width: 0,
-      visible: true
+      visible: true,
+      srcAssigned: false,
+      lastRenderedX: NaN,
+      lastParallax: NaN
     };
   }
 
   function layoutRowRing(row) {
     const rowH = row.rowEl.clientHeight || 220;
     const vpWidth = row.rowEl.clientWidth || window.innerWidth;
+    row.vpWidth = vpWidth;
 
-    // Compute exact single-cycle width and max tile width at current row height
     let singleCycleWidth = 0;
     let maxTileW = 0;
     for (let i = 0; i < row.rowWorks.length; i++) {
@@ -250,37 +371,39 @@
     }
     if (singleCycleWidth <= 0) return;
 
-    // Ensure total ring width strictly exceeds viewport + 2 tile buffers so no tile ever wraps while visible
     const minRingWidth = vpWidth + maxTileW * 2 + 320;
     const neededCycles = Math.max(1, Math.ceil(minRingWidth / singleCycleWidth));
-    const eagerAll = row.rowWorks.length < 10;
 
-    // Rebuild tile list only if cycle count changed (e.g. initial build or drastic resize)
     if (row.cycleCount !== neededCycles) {
       row.trackEl.innerHTML = "";
       row.tiles = [];
       row.cycleCount = neededCycles;
 
+      const frag = document.createDocumentFragment();
       for (let c = 0; c < neededCycles; c++) {
         for (let i = 0; i < row.rowWorks.length; i++) {
-          const isNearStartOrEnd =
-            eagerAll || (c === 0 && i < 6) || (c === neededCycles - 1 && i >= row.rowWorks.length - 4);
-          const tile = createTileItem(row.series, row.rowWorks[i], i, isNearStartOrEnd);
-          row.trackEl.appendChild(tile.tileBtn);
+          const tile = createTileItem(row.series, row.rowWorks[i], i);
+          frag.appendChild(tile.tileBtn);
           row.tiles.push(tile);
         }
       }
+      row.trackEl.appendChild(frag);
     }
 
-    // Assign exact integer positions along the seamless ring (zero subpixel drift)
     let cursor = 0;
     let widest = 0;
     for (let i = 0; i < row.tiles.length; i++) {
       const tile = row.tiles[i];
       const w = Math.max(40, Math.round(rowH * tile.ratio));
-      tile.width = w;
+      if (tile.width !== w) {
+        tile.width = w;
+        tile.tileBtn.style.width = `${w}px`;
+        if (tile.srcAssigned && tile.img.srcset) {
+          tile.img.sizes = `${Math.max(120, w)}px`;
+        }
+      }
       tile.baseX = cursor;
-      tile.tileBtn.style.width = `${w}px`;
+      tile.lastRenderedX = NaN;
       cursor += w + TILE_GAP;
       if (w > widest) widest = w;
     }
@@ -289,33 +412,56 @@
     row.maxTileWidth = widest;
   }
 
-  function startGentleBackgroundPreload() {
-    if (preloadQueueTimer !== null) return;
-    const lazyImgs = [];
+  function enqueueSequentialPreload() {
+    if (!worksBuilt) return;
+    preloadQueue = [];
     stripRows.forEach((row) => {
-      row.tiles.forEach((t) => {
-        if (t.img.loading === "lazy") lazyImgs.push(t.img);
+      row.tiles.forEach((tile) => {
+        if (!tile.srcAssigned) preloadQueue.push(tile);
       });
     });
-    if (!lazyImgs.length) return;
-
-    let idx = 0;
-    preloadQueueTimer = window.setInterval(() => {
-      if (activeView !== "works" || document.hidden) return;
-      const batchEnd = Math.min(idx + 2, lazyImgs.length);
-      for (; idx < batchEnd; idx++) {
-        lazyImgs[idx].loading = "eager";
-      }
-      if (idx >= lazyImgs.length) {
-        window.clearInterval(preloadQueueTimer);
-        preloadQueueTimer = null;
-      }
-    }, 120);
+    pumpPreloadQueue();
   }
 
-  function buildWorksStrips() {
+  function pumpPreloadQueue() {
+    if (preloadRunning || !preloadQueue.length) return;
+    if (activeView !== "works" || document.hidden) return;
+    preloadRunning = true;
+
+    const batch = [];
+    while (batch.length < 2 && preloadQueue.length) {
+      const tile = preloadQueue.shift();
+      if (!tile.srcAssigned) batch.push(tile);
+    }
+
+    if (!batch.length) {
+      preloadRunning = false;
+      return;
+    }
+
+    const promises = batch.map((tile) => {
+      assignThumbImage(tile, true);
+      if (typeof tile.img.decode === "function") {
+        return tile.img.decode().catch(() => {});
+      }
+      return Promise.resolve();
+    });
+
+    Promise.all(promises).then(() => {
+      preloadRunning = false;
+      if (preloadQueue.length && activeView === "works" && !document.hidden) {
+        window.setTimeout(pumpPreloadQueue, 80);
+      }
+    });
+  }
+
+  function ensureWorksBuilt() {
+    if (worksBuilt) return;
+    worksBuilt = true;
     worksStrips.innerHTML = "";
     stripRows = [];
+
+    const frag = document.createDocumentFragment();
 
     data.series.forEach((series, rowIdx) => {
       const rowWorks = data.works.filter((w) => w.seriesId === series.id);
@@ -334,9 +480,8 @@
 
       rowEl.appendChild(trackEl);
       rowEl.appendChild(labelEl);
-      worksStrips.appendChild(rowEl);
+      frag.appendChild(rowEl);
 
-      // Stagger initial offset per row
       const initialOffset = rowIdx === 0 ? 0 : (rowIdx * 170) % 420;
       const rowState = {
         rowEl,
@@ -348,6 +493,8 @@
         cycleCount: 0,
         totalWidth: 0,
         maxTileWidth: 0,
+        vpWidth: 0,
+        inViewport: true,
         direction: series.direction || 1,
         speed: series.speed || 0.24,
         autoSpeed: series.autoSpeed || 4.5,
@@ -359,17 +506,44 @@
         dragMoved: false
       };
 
-      bindRowInteractions(rowState);
+      bindRowLocalEvents(rowState);
       stripRows.push(rowState);
     });
+
+    worksStrips.appendChild(frag);
 
     if (typeof ResizeObserver !== "undefined") {
       if (stripResizeObserver) stripResizeObserver.disconnect();
       stripResizeObserver = new ResizeObserver(() => measureStrips());
       stripResizeObserver.observe(worksScroller);
     }
+
+    if (typeof IntersectionObserver !== "undefined") {
+      if (rowIntersectionObserver) rowIntersectionObserver.disconnect();
+      rowIntersectionObserver = new IntersectionObserver(
+        (entries) => {
+          entries.forEach((entry) => {
+            const row = stripRows.find((r) => r.rowEl === entry.target);
+            if (row) row.inViewport = entry.isIntersecting;
+          });
+        },
+        { root: worksScroller, rootMargin: "120px 0px" }
+      );
+      stripRows.forEach((row) => rowIntersectionObserver.observe(row.rowEl));
+    }
   }
 
+  function measureStrips() {
+    if (!worksBuilt) return;
+    stripRows.forEach((row) => {
+      layoutRowRing(row);
+      renderRow(row, true);
+    });
+  }
+
+  /* ========================================================================
+     4. Archive & Profile Pages
+     ======================================================================== */
   function buildArchivePage() {
     const groups = [
       { title: "solo exhibitions", items: data.archive.soloExhibitions, key2: "venue" },
@@ -461,90 +635,118 @@
   }
 
   /* ========================================================================
-     2. Manual Seamless Infinite Horizontal Loop & Subtle Parallax Engine
+     5. Unified Single requestAnimationFrame Engine (60Hz & 120Hz Identical)
      ======================================================================== */
-  function measureStrips() {
-    stripRows.forEach((row) => {
-      layoutRowRing(row);
-      renderRow(row);
-    });
-  }
-
-  function shouldAutoDrift() {
+  function shouldWorksDrift() {
     return (
+      !prefersReducedMotion &&
+      worksBuilt &&
       activeView === "works" &&
       lightboxIndex === -1 &&
       !document.hidden
     );
   }
 
-  function requestRenderLoop() {
-    if (!rafId) {
+  function shouldHomePan() {
+    return (
+      !prefersReducedMotion &&
+      activeView === "home" &&
+      homeBuiltMode === "portrait" &&
+      heroPanTrack !== null &&
+      !document.hidden
+    );
+  }
+
+  function requestMasterLoop() {
+    if (masterRafId === null) {
       lastFrameTime = performance.now();
-      rafId = window.requestAnimationFrame(tick);
+      masterRafId = window.requestAnimationFrame(masterTick);
     }
   }
 
-  function tick(now) {
-    rafId = null;
+  function masterTick(now) {
+    masterRafId = null;
     const dt = Math.min(Math.max((now - lastFrameTime) / 1000, 0), 0.05);
     lastFrameTime = now;
 
-    const autoActive = shouldAutoDrift();
-    let needsMore = autoActive;
-    const ease = prefersReducedMotion ? 0.4 : 0.11;
+    let needsMore = false;
 
-    for (let i = 0; i < stripRows.length; i++) {
-      const row = stripRows[i];
-
-      // Subtle continuous drift (px/sec, alternating direction per row) unless user is dragging this row
-      if (autoActive && !row.isDragging) {
-        const drift = row.autoSpeed * row.direction * dt;
-        row.targetX += drift;
-        row.currentX += drift;
+    // Branch A: Portrait / Mobile Home continuous pan
+    if (shouldHomePan()) {
+      if (heroPanSetWidth <= 0 && heroPanFirstSet) {
+        heroPanSetWidth = heroPanFirstSet.getBoundingClientRect().width;
       }
-
-      const diff = row.targetX - row.currentX;
-      if (Math.abs(diff) > 0.15) {
-        row.currentX += diff * ease;
-        needsMore = true;
-      } else if (row.currentX !== row.targetX) {
-        row.currentX = row.targetX;
+      if (heroPanSetWidth > 0 && heroSources.length > 0) {
+        const secPerImage = (data.artist.heroPanIntervalMs || 12000) / 1000;
+        const pxPerSec = heroPanSetWidth / (secPerImage * heroSources.length);
+        heroPanX = (heroPanX + pxPerSec * dt) % heroPanSetWidth;
+        heroPanTrack.style.transform = `translate3d(${(-heroPanX).toFixed(2)}px, 0, 0)`;
       }
-      renderRow(row);
+      needsMore = true;
+    }
+
+    // Branch B: Works filmstrips (auto-drift + framerate-independent manual inertia)
+    if (worksBuilt && activeView === "works" && !document.hidden) {
+      const autoDrift = shouldWorksDrift();
+      if (autoDrift) needsMore = true;
+
+      // Exponential decay factor ensures identical feel at 60Hz, 90Hz, 120Hz, 144Hz
+      const decay = prefersReducedMotion ? 1 : 1 - Math.exp(-DAMPING_LAMBDA * dt);
+
+      for (let i = 0; i < stripRows.length; i++) {
+        const row = stripRows[i];
+        if (!row.inViewport && !row.isDragging) continue;
+
+        let moved = false;
+        if (autoDrift && !row.isDragging) {
+          const drift = row.autoSpeed * row.direction * dt;
+          row.targetX += drift;
+          row.currentX += drift;
+          moved = true;
+        }
+
+        const diff = row.targetX - row.currentX;
+        if (Math.abs(diff) > 0.15) {
+          row.currentX += diff * decay;
+          moved = true;
+          needsMore = true;
+        } else if (row.currentX !== row.targetX) {
+          row.currentX = row.targetX;
+          moved = true;
+        }
+
+        if (moved) renderRow(row, false);
+      }
     }
 
     if (needsMore) {
-      rafId = window.requestAnimationFrame(tick);
+      masterRafId = window.requestAnimationFrame(masterTick);
     }
   }
 
-  function renderRow(row) {
+  function renderRow(row, force) {
     const totalW = row.totalWidth;
     if (!totalW || totalW <= 0) return;
 
-    const vpWidth = row.rowEl.clientWidth || window.innerWidth;
+    const vpWidth = row.vpWidth || window.innerWidth;
     const vpCenter = vpWidth * 0.5;
     const wrapThreshold = totalW - row.maxTileWidth - 160;
-    const preloadMargin = vpWidth * 1.5;
+    const preloadMargin = vpWidth * 0.85;
 
     for (let i = 0; i < row.tiles.length; i++) {
       const tile = row.tiles[i];
 
-      // Exact per-tile ring position: never wraps while anywhere near the viewport
       let x = ((tile.baseX - row.currentX) % totalW + totalW) % totalW;
       if (x > wrapThreshold) {
         x -= totalW;
       }
 
-      // Gently eager-load tiles approaching either edge of the viewport
-      if (x + tile.width > -preloadMargin && x < vpWidth + preloadMargin) {
-        if (tile.img.loading === "lazy") {
-          tile.img.loading = "eager";
-        }
+      // Assign thumbnail src only for tiles within near-viewport range (prevents burst loading)
+      if (!tile.srcAssigned && x + tile.width > -preloadMargin && x < vpWidth + preloadMargin) {
+        assignThumbImage(tile, true);
       }
 
-      const isVisible = x + tile.width > -80 && x < vpWidth + 80;
+      const isVisible = x + tile.width > -60 && x < vpWidth + 60;
       if (!isVisible) {
         if (tile.visible) {
           tile.visible = false;
@@ -558,63 +760,58 @@
         tile.tileBtn.style.visibility = "visible";
       }
 
-      tile.tileBtn.style.transform = `translate3d(${x.toFixed(2)}px, 0, 0)`;
+      const roundedX = Math.round(x * 100) / 100;
+      if (force || roundedX !== tile.lastRenderedX) {
+        tile.lastRenderedX = roundedX;
+        tile.tileBtn.style.transform = `translate3d(${roundedX}px, 0, 0)`;
+      }
 
       if (!prefersReducedMotion) {
         const tileCenter = x + tile.width * 0.5;
         const norm = clamp((tileCenter - vpCenter) / (vpWidth * 0.65), -1, 1);
         const maxShift = tile.width * 0.04;
-        const shift = clamp(norm * -14, -maxShift, maxShift);
-        tile.img.style.transform = `translate3d(${shift.toFixed(2)}px, 0, 0) scale(1.1)`;
+        const shift = Math.round(clamp(norm * -14, -maxShift, maxShift) * 100) / 100;
+        if (force || shift !== tile.lastParallax) {
+          tile.lastParallax = shift;
+          tile.img.style.transform = `translate3d(${shift}px, 0, 0) scale(1.1)`;
+        }
       }
     }
   }
 
-  function bindRowInteractions(row) {
-    row.rowEl.addEventListener("pointerenter", () => {
-      hoveredRow = row;
-    });
-    row.rowEl.addEventListener("pointerleave", () => {
-      if (hoveredRow === row) hoveredRow = null;
-    });
+  /* ========================================================================
+     6. Deduplicated Event Handling (Passive Listeners Where Appropriate)
+     ======================================================================== */
+  function bindRowLocalEvents(row) {
+    row.rowEl.addEventListener(
+      "pointerenter",
+      () => {
+        hoveredRow = row;
+      },
+      { passive: true }
+    );
+    row.rowEl.addEventListener(
+      "pointerleave",
+      () => {
+        if (hoveredRow === row) hoveredRow = null;
+      },
+      { passive: true }
+    );
 
-    // Direct horizontal drag to loop manually
-    function endDrag() {
-      if (!row.isDragging) return;
-      row.isDragging = false;
-      row.rowEl.classList.remove("is-dragging");
-      window.setTimeout(() => {
+    row.rowEl.addEventListener(
+      "pointerdown",
+      (e) => {
+        if (e.button !== 0 && e.pointerType === "mouse") return;
+        activeDragRow = row;
+        row.isDragging = true;
         row.dragMoved = false;
-      }, 40);
-      if (shouldAutoDrift()) requestRenderLoop();
-    }
+        row.dragStartX = e.clientX;
+        row.dragOriginX = row.targetX;
+        row.rowEl.classList.add("is-dragging");
+      },
+      { passive: true }
+    );
 
-    row.rowEl.addEventListener("pointerdown", (e) => {
-      if (e.button !== 0 && e.pointerType === "mouse") return;
-      row.isDragging = true;
-      row.dragMoved = false;
-      row.dragStartX = e.clientX;
-      row.dragOriginX = row.targetX;
-      row.rowEl.classList.add("is-dragging");
-    });
-
-    window.addEventListener("pointermove", (e) => {
-      if (!row.isDragging) return;
-      const dx = e.clientX - row.dragStartX;
-      if (Math.abs(dx) > 6) {
-        row.dragMoved = true;
-      }
-      if (row.dragMoved) {
-        row.targetX = row.dragOriginX - dx * 1.25;
-        requestRenderLoop();
-      }
-    });
-
-    window.addEventListener("pointerup", endDrag);
-    window.addEventListener("pointercancel", endDrag);
-    window.addEventListener("blur", endDrag);
-
-    // Trackpad horizontal swipe, Shift + Wheel, OR standard vertical wheel when page doesn't scroll vertically
     row.rowEl.addEventListener(
       "wheel",
       (e) => {
@@ -629,14 +826,13 @@
         e.preventDefault();
         const rawDelta =
           Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
-        const mult = e.deltaMode === 1 ? 30 : 1.05;
+        const mult = e.deltaMode === 1 ? 30 : e.deltaMode === 2 ? 300 : 1.05;
         row.targetX += rawDelta * mult;
-        requestRenderLoop();
+        requestMasterLoop();
       },
       { passive: false }
     );
 
-    // Click tile -> Lightbox within this series (ignore if user just dragged)
     row.rowEl.addEventListener("click", (e) => {
       if (row.dragMoved) return;
       const tile = e.target.closest(".strip-tile");
@@ -645,15 +841,52 @@
     });
   }
 
-  /* ========================================================================
-     3. Global Events (Vertical Scroll -> Gentle Row Parallax, Nav, Lightbox)
-     ======================================================================== */
+  function endActiveRowDrag() {
+    const row = activeDragRow;
+    if (!row || !row.isDragging) return;
+    activeDragRow = null;
+    row.isDragging = false;
+    row.rowEl.classList.remove("is-dragging");
+    window.setTimeout(() => {
+      row.dragMoved = false;
+    }, 40);
+    if (shouldWorksDrift()) requestMasterLoop();
+  }
+
   function bindGlobalEvents() {
-    // Manual vertical scroll of the Works page gently shifts each strip horizontally
+    // Single deduplicated set of window drag listeners for all rows + lightbox
+    window.addEventListener(
+      "pointermove",
+      (e) => {
+        if (lbSwipeActive) {
+          lbSwipeDeltaX = e.clientX - lbSwipeStartX;
+          const damp = clamp(lbSwipeDeltaX * 0.35, -72, 72);
+          lbImg.style.transform = `translate3d(${damp.toFixed(1)}px, 0, 0)`;
+          return;
+        }
+        if (!activeDragRow || !activeDragRow.isDragging) return;
+        const dx = e.clientX - activeDragRow.dragStartX;
+        if (Math.abs(dx) > 6) activeDragRow.dragMoved = true;
+        if (activeDragRow.dragMoved) {
+          activeDragRow.targetX = activeDragRow.dragOriginX - dx * 1.25;
+          requestMasterLoop();
+        }
+      },
+      { passive: true }
+    );
+
+    const handlePointerEnd = () => {
+      endActiveRowDrag();
+      endLightboxSwipe();
+    };
+    window.addEventListener("pointerup", handlePointerEnd, { passive: true });
+    window.addEventListener("pointercancel", handlePointerEnd, { passive: true });
+    window.addEventListener("blur", handlePointerEnd, { passive: true });
+
     worksScroller.addEventListener(
       "scroll",
       () => {
-        if (activeView !== "works") return;
+        if (activeView !== "works" || !worksBuilt) return;
         const currentY = worksScroller.scrollTop;
         const deltaY = currentY - lastVerticalScroll;
         lastVerticalScroll = currentY;
@@ -662,22 +895,19 @@
         stripRows.forEach((row) => {
           row.targetX += deltaY * row.speed * row.direction;
         });
-        requestRenderLoop();
+        requestMasterLoop();
       },
       { passive: true }
     );
 
-    // Home large photo click -> transitions cleanly into Works
     homePhotoBtn.addEventListener("click", () => switchView("works"));
 
-    // Navigation buttons (Left rail)
     document.addEventListener("click", (e) => {
       const btn = e.target.closest("[data-view]");
       if (!btn) return;
       switchView(btn.dataset.view);
     });
 
-    // Keyboard navigation
     window.addEventListener("keydown", (e) => {
       if (lightboxIndex !== -1) {
         if (e.key === "Escape") closeLightbox();
@@ -686,18 +916,18 @@
         return;
       }
 
-      if (activeView === "works" && (e.key === "ArrowRight" || e.key === "ArrowLeft")) {
+      if (activeView === "works" && worksBuilt && (e.key === "ArrowRight" || e.key === "ArrowLeft")) {
         e.preventDefault();
         const dir = e.key === "ArrowRight" ? 1 : -1;
         const targets = hoveredRow ? [hoveredRow] : stripRows;
         targets.forEach((row) => {
           row.targetX += dir * 240 * (hoveredRow ? 1 : row.direction);
         });
-        requestRenderLoop();
+        requestMasterLoop();
       }
     });
 
-    // Lightbox buttons & backdrop click
+    // Lightbox controls
     lbClose.addEventListener("click", closeLightbox);
     lbPrev.addEventListener("click", () => stepLightbox(-1));
     lbNext.addEventListener("click", () => stepLightbox(1));
@@ -706,7 +936,6 @@
       if (e.target === lightbox) closeLightbox();
     });
 
-    // Lightbox horizontal scroll (trackpad swipe / mouse wheel -> step 1 photo cleanly)
     lightbox.addEventListener(
       "wheel",
       (e) => {
@@ -736,68 +965,65 @@
       { passive: false }
     );
 
-    // Lightbox touch / pointer horizontal swipe
-    function endLightboxSwipe() {
-      if (!lbSwipeActive) return;
-      lbSwipeActive = false;
-      lbStage.classList.remove("is-swiping");
-      lbImg.style.transform = "translate3d(0, 0, 0)";
+    lightbox.addEventListener(
+      "pointerdown",
+      (e) => {
+        if (lightboxIndex === -1) return;
+        if (e.target.closest("button")) return;
+        if (e.button !== 0 && e.pointerType === "mouse") return;
+        lbSwipeActive = true;
+        lbSwipeStartX = e.clientX;
+        lbSwipeDeltaX = 0;
+        lbStage.classList.add("is-swiping");
+      },
+      { passive: true }
+    );
 
-      if (Math.abs(lbSwipeDeltaX) >= 48) {
-        lbSuppressBackdropClose = true;
-        stepLightbox(lbSwipeDeltaX < 0 ? 1 : -1);
-        window.setTimeout(() => {
-          lbSuppressBackdropClose = false;
-        }, 80);
-      }
-      lbSwipeDeltaX = 0;
+    window.addEventListener("hashchange", syncViewFromHash, { passive: true });
+    window.addEventListener(
+      "resize",
+      () => {
+        if (activeView === "home") syncHomeMode();
+        if (worksBuilt) measureStrips();
+      },
+      { passive: true }
+    );
+
+    document.addEventListener(
+      "visibilitychange",
+      () => {
+        if (document.hidden) {
+          stopHeroRotation();
+        } else {
+          if (activeView === "home") syncHomeMode();
+          if (shouldWorksDrift()) {
+            requestMasterLoop();
+            pumpPreloadQueue();
+          }
+        }
+      },
+      { passive: true }
+    );
+
+    if (typeof reducedMotionQuery.addEventListener === "function") {
+      reducedMotionQuery.addEventListener("change", (e) => {
+        prefersReducedMotion = e.matches;
+        if (activeView === "home") {
+          homeBuiltMode = null;
+          syncHomeMode();
+        }
+        if (worksBuilt) measureStrips();
+        if (shouldWorksDrift() || shouldHomePan()) requestMasterLoop();
+      });
     }
-
-    lightbox.addEventListener("pointerdown", (e) => {
-      if (lightboxIndex === -1) return;
-      if (e.target.closest("button")) return;
-      if (e.button !== 0 && e.pointerType === "mouse") return;
-      lbSwipeActive = true;
-      lbSwipeStartX = e.clientX;
-      lbSwipeDeltaX = 0;
-      lbStage.classList.add("is-swiping");
-    });
-
-    window.addEventListener("pointermove", (e) => {
-      if (!lbSwipeActive) return;
-      lbSwipeDeltaX = e.clientX - lbSwipeStartX;
-      const damp = clamp(lbSwipeDeltaX * 0.35, -72, 72);
-      lbImg.style.transform = `translate3d(${damp.toFixed(1)}px, 0, 0)`;
-    });
-
-    window.addEventListener("pointerup", endLightboxSwipe);
-    window.addEventListener("pointercancel", endLightboxSwipe);
-
-    window.addEventListener("hashchange", syncViewFromHash);
-    window.addEventListener("resize", () => {
-      syncHomeMode();
-      measureStrips();
-    });
-    window.addEventListener("load", () => {
-      syncHomeMode();
-      measureStrips();
-    });
-    document.addEventListener("visibilitychange", () => {
-      if (document.hidden) {
-        stopHeroRotation();
-        stopHeroPan();
-      } else {
-        syncHomeMode();
-        if (shouldAutoDrift()) requestRenderLoop();
-      }
-    });
   }
 
   /* ========================================================================
-     4. View Switching (Fixed Rail Remains Unchanged) & Lightbox
+     7. View Switching (Smooth 1s Fade-In) & High-Res Lightbox
      ======================================================================== */
   function activateView(nextView) {
     if (nextView === "works") {
+      ensureWorksBuilt();
       measureStrips();
     } else if (nextView === "archive" || nextView === "profile") {
       views[nextView].scrollTop = 0;
@@ -809,11 +1035,15 @@
       el.setAttribute("aria-hidden", String(!isActive));
     });
 
-    syncHomeMode();
+    if (nextView === "home") {
+      syncHomeMode();
+    } else {
+      stopHeroRotation();
+    }
 
     if (nextView === "works") {
-      startGentleBackgroundPreload();
-      if (shouldAutoDrift()) requestRenderLoop();
+      enqueueSequentialPreload();
+      if (shouldWorksDrift()) requestMasterLoop();
     }
   }
 
@@ -849,9 +1079,13 @@
       return;
     }
 
-    // Quiet two-step fade: fade out outgoing view to dark ground, then gently fade in (~0.32s)
+    // Prepare Works DOM during the quiet 280ms fade-out so thumbnails begin arriving before fade-in
+    if (nextView === "works") {
+      ensureWorksBuilt();
+      measureStrips();
+    }
+
     stopHeroRotation();
-    stopHeroPan();
     Object.values(views).forEach((el) => {
       el.classList.remove("is-active");
       el.setAttribute("aria-hidden", "true");
@@ -872,44 +1106,118 @@
     }
   }
 
-  function openLightbox(list, index, fallbackTitle) {
-    if (!list || index < 0 || index >= list.length) return;
-    lightboxList = list;
-    lightboxIndex = index;
-    const work = lightboxList[index];
+  function endLightboxSwipe() {
+    if (!lbSwipeActive) return;
+    lbSwipeActive = false;
+    lbStage.classList.remove("is-swiping");
+    lbImg.style.transform = "translate3d(0, 0, 0)";
+
+    if (Math.abs(lbSwipeDeltaX) >= 48) {
+      lbSuppressBackdropClose = true;
+      stepLightbox(lbSwipeDeltaX < 0 ? 1 : -1);
+      window.setTimeout(() => {
+        lbSuppressBackdropClose = false;
+      }, 80);
+    }
+    lbSwipeDeltaX = 0;
+  }
+
+  function preloadLightboxNeighbor(list, idx) {
+    if (!list || list.length <= 1) return;
+    const item = list[(idx + list.length) % list.length];
+    if (!item || lbPreloadCache.has(item.src)) return;
+    lbPreloadCache.add(item.src);
+    const pre = new Image();
+    pre.decoding = "async";
+    pre.src = item.src;
+    if (typeof pre.decode === "function") pre.decode().catch(() => {});
+  }
+
+  function loadLightboxImage(list, index, fallbackTitle) {
+    const work = list[index];
+    const reqId = ++lbRequestId;
 
     lbImg.style.transform = "translate3d(0, 0, 0)";
     lbImg.classList.remove("is-loaded");
-    lbImg.onload = () => lbImg.classList.add("is-loaded");
+
+    const reveal = () => {
+      if (reqId !== lbRequestId || lightboxIndex !== index) return;
+      // Ensure opacity: 0 frame is committed before starting the 1s fade-in
+      window.requestAnimationFrame(() => {
+        if (reqId !== lbRequestId || lightboxIndex !== index) return;
+        lbImg.classList.add("is-loaded");
+      });
+    };
+
+    lbImg.onload = reveal;
     lbImg.src = work.src;
     lbImg.alt = work.title || fallbackTitle || "";
-    if (lbImg.complete) lbImg.classList.add("is-loaded");
+
+    if (typeof lbImg.decode === "function") {
+      lbImg.decode().then(reveal).catch(reveal);
+    } else if (lbImg.complete) {
+      reveal();
+    }
 
     lbTitle.textContent = work.title || fallbackTitle || "";
-    lbCounter.textContent = `${String(index + 1).padStart(2, "0")} | ${String(lightboxList.length).padStart(2, "0")}`;
+    lbCounter.textContent = `${String(index + 1).padStart(2, "0")} | ${String(list.length).padStart(2, "0")}`;
+
+    // Quietly pre-decode immediate neighbors so next/prev transition has zero decode stutter
+    preloadLightboxNeighbor(list, index + 1);
+    preloadLightboxNeighbor(list, index - 1);
+  }
+
+  function openLightbox(list, index, fallbackTitle, isStep) {
+    if (!list || index < 0 || index >= list.length) return;
+    if (lbSwapTimer !== null) {
+      window.clearTimeout(lbSwapTimer);
+      lbSwapTimer = null;
+    }
+
+    const wasOpen = lightboxIndex !== -1;
+    lightboxList = list;
+    lightboxIndex = index;
 
     lightbox.classList.add("is-open");
     lightbox.setAttribute("aria-hidden", "false");
+
+    if (isStep && wasOpen && !prefersReducedMotion) {
+      // Quietly fade out current photo (0.24s), then fade in the next photo over 1.0s
+      lbRequestId++;
+      lbImg.style.transform = "translate3d(0, 0, 0)";
+      lbImg.classList.remove("is-loaded");
+      lbSwapTimer = window.setTimeout(() => {
+        lbSwapTimer = null;
+        loadLightboxImage(list, index, fallbackTitle);
+      }, 240);
+    } else {
+      loadLightboxImage(list, index, fallbackTitle);
+    }
   }
 
   function stepLightbox(dir) {
     if (lightboxIndex === -1 || !lightboxList.length) return;
-    openLightbox(lightboxList, (lightboxIndex + dir + lightboxList.length) % lightboxList.length);
+    openLightbox(lightboxList, (lightboxIndex + dir + lightboxList.length) % lightboxList.length, lbTitle.textContent, true);
   }
 
   function closeLightbox() {
+    if (lbSwapTimer !== null) {
+      window.clearTimeout(lbSwapTimer);
+      lbSwapTimer = null;
+    }
+    lbRequestId++;
     lightboxIndex = -1;
     lightboxList = [];
+    lbImg.classList.remove("is-loaded");
     lightbox.classList.remove("is-open");
     lightbox.setAttribute("aria-hidden", "true");
-    if (shouldAutoDrift()) requestRenderLoop();
+    if (shouldWorksDrift()) requestMasterLoop();
   }
 
   /* ========================================================================
-     5. Initialize
+     8. Initialize
      ======================================================================== */
   buildSite();
   bindGlobalEvents();
   syncViewFromHash();
-  measureStrips();
 })();

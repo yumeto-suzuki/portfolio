@@ -67,16 +67,18 @@ a {
 }
 
 /* --------------------------------------------------------------------------
-   Larger, Softer, Very Subtle Darkroom Grain
+   Larger, Softer, Very Subtle Darkroom Grain (Pre-rendered PNG: zero SVG filter cost)
    -------------------------------------------------------------------------- */
 .grain-layer {
   position: fixed;
   inset: 0;
   pointer-events: none;
   z-index: 95;
-  opacity: 0.018;
+  opacity: 0.022;
   background-size: 380px 380px;
-  background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 240 240' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.40' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+  background-repeat: repeat;
+  background-image: url("../assets/images/grain.png");
+  contain: strict;
 }
 
 /* --------------------------------------------------------------------------
@@ -88,6 +90,7 @@ a {
   left: 0;
   width: var(--rail-width);
   height: 100vh;
+  height: 100dvh;
   background: var(--bg-base);
   border-right: 1px solid var(--line-subtle);
   display: flex;
@@ -98,6 +101,7 @@ a {
   gap: 112px;
   z-index: 60;
   isolation: isolate;
+  contain: layout style;
   user-select: none;
   transition: background-color 0.8s var(--ease-quiet), border-color 0.8s var(--ease-quiet);
 }
@@ -192,7 +196,8 @@ body[data-active-view="home"] .rail-link:hover {
   right: 0;
   bottom: 0;
   background: var(--bg-base);
-  clip-path: inset(0);
+  overflow: hidden;
+  contain: layout style;
   opacity: 0;
   visibility: hidden;
   pointer-events: none;
@@ -214,7 +219,6 @@ body[data-active-view="home"] .rail-link:hover {
 #view-home {
   inset: 0;
   padding: 0;
-  clip-path: none;
 }
 
 .home-frame-wrap {
@@ -253,13 +257,13 @@ body[data-active-view="home"] .rail-link:hover {
   filter: brightness(1.04);
 }
 
-/* Portrait / Mobile Home Mode: continuous right-to-left horizontal scroll (5s per image) */
+/* Portrait / Mobile Home Mode: continuous right-to-left horizontal scroll (12s per image) */
 .home-pan-track {
   position: absolute;
   top: 0;
   left: 0;
   height: 100%;
-  display: none;
+  display: flex;
   align-items: stretch;
   width: max-content;
   will-change: transform;
@@ -283,14 +287,6 @@ body[data-active-view="home"] .rail-link:hover {
   -webkit-user-drag: none;
 }
 
-body.home-portrait-scroll .home-hero-img {
-  display: none;
-}
-
-body.home-portrait-scroll .home-pan-track {
-  display: flex;
-}
-
 /* --------------------------------------------------------------------------
    Works Page: Vertical Stack of Seamless Manual Horizontal Loop Strips
    -------------------------------------------------------------------------- */
@@ -299,6 +295,7 @@ body.home-portrait-scroll .home-pan-track {
   height: 100%;
   overflow-y: auto;
   overflow-x: hidden;
+  -webkit-overflow-scrolling: touch;
   scrollbar-width: thin;
   scrollbar-color: rgba(206, 204, 199, 0.14) transparent;
   outline: none;
@@ -329,8 +326,10 @@ body.home-portrait-scroll .home-pan-track {
   position: relative;
   width: 100%;
   height: calc((100vh - 9px) / 4);
+  height: calc((100dvh - 9px) / 4);
   min-height: 120px;
   overflow: hidden;
+  contain: layout style paint;
   background: var(--bg-deep);
   cursor: grab;
   touch-action: pan-y;
@@ -354,7 +353,6 @@ body.home-portrait-scroll .home-pan-track {
   overflow: hidden;
   background: #060607;
   display: block;
-  will-change: transform;
 }
 
 .strip-img {
@@ -363,7 +361,6 @@ body.home-portrait-scroll .home-pan-track {
   object-fit: cover;
   display: block;
   transform: translate3d(0, 0, 0) scale(1.1);
-  will-change: transform;
   transition: filter 0.45s var(--ease-quiet);
   pointer-events: none;
   -webkit-user-drag: none;
@@ -629,17 +626,18 @@ body.home-portrait-scroll .home-pan-track {
   display: block;
   opacity: 0;
   transform: translate3d(0, 0, 0);
-  transition: opacity 0.4s var(--ease-quiet), transform 0.35s var(--ease-quiet);
+  transition: opacity 0.24s ease, transform 0.35s var(--ease-quiet);
   pointer-events: none;
   -webkit-user-drag: none;
 }
 
-.lb-stage.is-swiping .lb-img {
-  transition: none;
-}
-
 .lightbox.is-open .lb-img.is-loaded {
   opacity: 1;
+  transition: opacity 1s var(--ease-quiet), transform 0.35s var(--ease-quiet);
+}
+
+.lb-stage.is-swiping .lb-img {
+  transition: none;
 }
 
 .lb-close {
@@ -785,6 +783,7 @@ body.home-portrait-scroll .home-pan-track {
   }
 
   .strip-row {
+    height: calc((100vh - 54px - 9px) / 4);
     height: calc((100dvh - 54px - 9px) / 4);
     min-height: 110px;
   }
@@ -812,5 +811,11 @@ body.home-portrait-scroll .home-pan-track {
 @media (prefers-reduced-motion: reduce) {
   .strip-img {
     transform: none !important;
+  }
+  .stage-view,
+  .stage-view.is-active,
+  .home-hero-img,
+  .lb-img {
+    transition-duration: 0.12s !important;
   }
 }
