@@ -134,11 +134,11 @@ window.PORTFOLIO_DATA = {
 
   profile: {
     bioJa: [
-      "2007年茨城県生まれ。東京を拠点に活動。日本大学芸術学部写真学科在籍。",
+      "2007年茨城県生まれ。東京を拠点に活動。<br>日本大学芸術学部写真学科在籍。",
       "AI技術やデジタルカメラを利用した、コンセプチュアルアートを制作している。"
     ],
     bioEn: [
-      "Born in Ibaraki, Japan in 2007. Based in Tokyo. Currently studying Photography at Nihon University College of Art.",
+      "Born in Ibaraki, Japan in 2007. Based in Tokyo.<br>Currently studying Photography at Nihon University College of Art.",
       "Creates conceptual art utilizing AI technology and digital cameras."
     ],
     education: [
