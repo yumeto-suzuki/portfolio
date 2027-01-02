@@ -79,10 +79,12 @@
   let lightboxList = [];
   let lightboxIndex = -1;
   let lbRequestId = 0;
+  let lbBusy = false;
   let lbSwapTimer = null;
+  let lbRevealTimer = null;
   let lbWheelAccum = 0;
-  let lbWheelLockUntil = 0;
-  let lbWheelResetTimer = null;
+  let lbWheelGestureLocked = false;
+  let lbWheelIdleTimer = null;
   let lbSwipeActive = false;
   let lbSwipeStartX = 0;
   let lbSwipeDeltaX = 0;
@@ -942,23 +944,28 @@
         if (lightboxIndex === -1) return;
         e.preventDefault();
 
-        const now = performance.now();
-        if (now < lbWheelLockUntil) return;
+        // Keep extending idle timer while any wheel/trackpad inertia stream continues
+        if (lbWheelIdleTimer !== null) window.clearTimeout(lbWheelIdleTimer);
+        lbWheelIdleTimer = window.setTimeout(() => {
+          lbWheelGestureLocked = false;
+          lbWheelAccum = 0;
+          lbWheelIdleTimer = null;
+        }, 220);
+
+        // Reject any movement while the image is still loading/fading in, or during the same scroll gesture
+        if (lbBusy || lbWheelGestureLocked) {
+          lbWheelAccum = 0;
+          return;
+        }
 
         const rawDelta = Math.abs(e.deltaX) >= Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
         const mult = e.deltaMode === 1 ? 30 : 1;
         lbWheelAccum += rawDelta * mult;
 
-        if (lbWheelResetTimer !== null) window.clearTimeout(lbWheelResetTimer);
-        lbWheelResetTimer = window.setTimeout(() => {
-          lbWheelAccum = 0;
-          lbWheelResetTimer = null;
-        }, 160);
-
-        if (Math.abs(lbWheelAccum) >= 45) {
+        if (Math.abs(lbWheelAccum) >= 36) {
           const dir = lbWheelAccum > 0 ? 1 : -1;
           lbWheelAccum = 0;
-          lbWheelLockUntil = now + 420;
+          lbWheelGestureLocked = true;
           stepLightbox(dir);
         }
       },
@@ -968,7 +975,7 @@
     lightbox.addEventListener(
       "pointerdown",
       (e) => {
-        if (lightboxIndex === -1) return;
+        if (lightboxIndex === -1 || lbBusy) return;
         if (e.target.closest("button")) return;
         if (e.button !== 0 && e.pointerType === "mouse") return;
         lbSwipeActive = true;
@@ -1133,23 +1140,43 @@
     if (typeof pre.decode === "function") pre.decode().catch(() => {});
   }
 
+  function setLightboxBusy(busy) {
+    lbBusy = busy;
+    lightbox.classList.toggle("is-busy", busy);
+  }
+
   function loadLightboxImage(list, index, fallbackTitle) {
     const work = list[index];
     const reqId = ++lbRequestId;
+    let revealed = false;
+
+    if (lbRevealTimer !== null) {
+      window.clearTimeout(lbRevealTimer);
+      lbRevealTimer = null;
+    }
 
     lbImg.style.transform = "translate3d(0, 0, 0)";
     lbImg.classList.remove("is-loaded");
 
     const reveal = () => {
-      if (reqId !== lbRequestId || lightboxIndex !== index) return;
-      // Ensure opacity: 0 frame is committed before starting the 1s fade-in
+      if (revealed || reqId !== lbRequestId || lightboxIndex !== index) return;
+      revealed = true;
+      // Double rAF guarantees the opacity: 0 state paints before starting the 1s fade-in
       window.requestAnimationFrame(() => {
-        if (reqId !== lbRequestId || lightboxIndex !== index) return;
-        lbImg.classList.add("is-loaded");
+        window.requestAnimationFrame(() => {
+          if (reqId !== lbRequestId || lightboxIndex !== index) return;
+          lbImg.classList.add("is-loaded");
+          const fadeMs = prefersReducedMotion ? 140 : 1020;
+          lbRevealTimer = window.setTimeout(() => {
+            lbRevealTimer = null;
+            if (reqId === lbRequestId) setLightboxBusy(false);
+          }, fadeMs);
+        });
       });
     };
 
     lbImg.onload = reveal;
+    lbImg.onerror = reveal;
     lbImg.src = work.src;
     lbImg.alt = work.title || fallbackTitle || "";
 
@@ -1173,16 +1200,21 @@
       window.clearTimeout(lbSwapTimer);
       lbSwapTimer = null;
     }
+    if (lbRevealTimer !== null) {
+      window.clearTimeout(lbRevealTimer);
+      lbRevealTimer = null;
+    }
 
     const wasOpen = lightboxIndex !== -1;
     lightboxList = list;
     lightboxIndex = index;
+    setLightboxBusy(true);
 
     lightbox.classList.add("is-open");
     lightbox.setAttribute("aria-hidden", "false");
 
     if (isStep && wasOpen && !prefersReducedMotion) {
-      // Quietly fade out current photo (0.24s), then fade in the next photo over 1.0s
+      // Quietly fade out current photo (0.24s), then load & fade in the next photo over 1.0s
       lbRequestId++;
       lbImg.style.transform = "translate3d(0, 0, 0)";
       lbImg.classList.remove("is-loaded");
@@ -1196,7 +1228,7 @@
   }
 
   function stepLightbox(dir) {
-    if (lightboxIndex === -1 || !lightboxList.length) return;
+    if (lightboxIndex === -1 || !lightboxList.length || lbBusy) return;
     openLightbox(lightboxList, (lightboxIndex + dir + lightboxList.length) % lightboxList.length, lbTitle.textContent, true);
   }
 
@@ -1205,7 +1237,18 @@
       window.clearTimeout(lbSwapTimer);
       lbSwapTimer = null;
     }
+    if (lbRevealTimer !== null) {
+      window.clearTimeout(lbRevealTimer);
+      lbRevealTimer = null;
+    }
+    if (lbWheelIdleTimer !== null) {
+      window.clearTimeout(lbWheelIdleTimer);
+      lbWheelIdleTimer = null;
+    }
     lbRequestId++;
+    lbWheelAccum = 0;
+    lbWheelGestureLocked = false;
+    setLightboxBusy(false);
     lightboxIndex = -1;
     lightboxList = [];
     lbImg.classList.remove("is-loaded");

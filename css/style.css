@@ -620,6 +620,15 @@ body[data-active-view="home"] .rail-link:hover {
   cursor: grabbing;
 }
 
+.lightbox.is-busy .lb-stage {
+  cursor: default;
+}
+
+.lightbox.is-busy .lb-nav {
+  opacity: 0.3;
+  pointer-events: none;
+}
+
 .lb-img {
   max-width: 80vw;
   max-height: 78vh;
