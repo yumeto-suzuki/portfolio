@@ -84,7 +84,11 @@
   let lbRevealTimer = null;
   let lbWheelAccum = 0;
   let lbWheelGestureLocked = false;
-  let lbWheelIdleTimer = null;
+  let lbWheelLastDir = 0;
+  let lbWheelLastTime = 0;
+  let lbWheelTriggerTime = 0;
+  let lbWheelMinAbs = Infinity;
+  let lbWheelResetTimer = null;
   let lbSwipeActive = false;
   let lbSwipeStartX = 0;
   let lbSwipeDeltaX = 0;
@@ -944,28 +948,63 @@
         if (lightboxIndex === -1) return;
         e.preventDefault();
 
-        // Keep extending idle timer while any wheel/trackpad inertia stream continues
-        if (lbWheelIdleTimer !== null) window.clearTimeout(lbWheelIdleTimer);
-        lbWheelIdleTimer = window.setTimeout(() => {
-          lbWheelGestureLocked = false;
-          lbWheelAccum = 0;
-          lbWheelIdleTimer = null;
-        }, 220);
+        const now = performance.now();
+        const rawDelta = Math.abs(e.deltaX) >= Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
+        const mult = e.deltaMode === 1 ? 30 : 1;
+        const delta = rawDelta * mult;
+        const absDelta = Math.abs(delta);
+        if (absDelta < 0.5) return;
 
-        // Reject any movement while the image is still loading/fading in, or during the same scroll gesture
-        if (lbBusy || lbWheelGestureLocked) {
+        const dir = delta > 0 ? 1 : -1;
+        const gapMs = now - lbWheelLastTime;
+        lbWheelLastTime = now;
+
+        // Track minimum delta during inertia decay to distinguish genuine new gestures (re-acceleration)
+        if (lbWheelGestureLocked && absDelta < lbWheelMinAbs) {
+          lbWheelMinAbs = absDelta;
+        }
+
+        // Reject any movement while the image is still loading or fading in
+        if (lbBusy) {
           lbWheelAccum = 0;
           return;
         }
 
-        const rawDelta = Math.abs(e.deltaX) >= Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
-        const mult = e.deltaMode === 1 ? 30 : 1;
-        lbWheelAccum += rawDelta * mult;
+        // Unlock previous scroll gesture cleanly if:
+        // 1) wheel stream paused (>= 120ms), 2) direction reversed,
+        // 3) user re-accelerated a new swipe after decay, or 4) enough time passed since last trigger with intentional input
+        if (lbWheelGestureLocked) {
+          const paused = gapMs >= 120;
+          const reversed = dir !== lbWheelLastDir;
+          const reaccelerated = absDelta >= 18 && absDelta > lbWheelMinAbs + 12;
+          const newIntentAfterSettle = now - lbWheelTriggerTime >= 850 && absDelta >= 18 && gapMs >= 50;
 
-        if (Math.abs(lbWheelAccum) >= 36) {
-          const dir = lbWheelAccum > 0 ? 1 : -1;
+          if (paused || reversed || reaccelerated || newIntentAfterSettle) {
+            lbWheelGestureLocked = false;
+            lbWheelAccum = 0;
+          } else {
+            return;
+          }
+        }
+
+        // Reset accumulation if direction flips mid-gesture
+        if (lbWheelAccum !== 0 && (lbWheelAccum > 0 ? 1 : -1) !== dir) {
+          lbWheelAccum = 0;
+        }
+        lbWheelAccum += delta;
+
+        if (lbWheelResetTimer !== null) window.clearTimeout(lbWheelResetTimer);
+        lbWheelResetTimer = window.setTimeout(() => {
+          lbWheelAccum = 0;
+          lbWheelResetTimer = null;
+        }, 140);
+
+        if (Math.abs(lbWheelAccum) >= 32) {
           lbWheelAccum = 0;
           lbWheelGestureLocked = true;
+          lbWheelLastDir = dir;
+          lbWheelTriggerTime = now;
+          lbWheelMinAbs = absDelta;
           stepLightbox(dir);
         }
       },
@@ -1166,11 +1205,12 @@
         window.requestAnimationFrame(() => {
           if (reqId !== lbRequestId || lightboxIndex !== index) return;
           lbImg.classList.add("is-loaded");
-          const fadeMs = prefersReducedMotion ? 140 : 1020;
+          // Release lock once the ease-out 1s fade-in reaches visual completion (~96% opacity at 700ms)
+          const unlockMs = prefersReducedMotion ? 140 : 700;
           lbRevealTimer = window.setTimeout(() => {
             lbRevealTimer = null;
             if (reqId === lbRequestId) setLightboxBusy(false);
-          }, fadeMs);
+          }, unlockMs);
         });
       });
     };
@@ -1241,13 +1281,15 @@
       window.clearTimeout(lbRevealTimer);
       lbRevealTimer = null;
     }
-    if (lbWheelIdleTimer !== null) {
-      window.clearTimeout(lbWheelIdleTimer);
-      lbWheelIdleTimer = null;
+    if (lbWheelResetTimer !== null) {
+      window.clearTimeout(lbWheelResetTimer);
+      lbWheelResetTimer = null;
     }
     lbRequestId++;
     lbWheelAccum = 0;
     lbWheelGestureLocked = false;
+    lbWheelLastDir = 0;
+    lbWheelMinAbs = Infinity;
     setLightboxBusy(false);
     lightboxIndex = -1;
     lightboxList = [];
