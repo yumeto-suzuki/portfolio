@@ -27,7 +27,8 @@ window.PORTFOLIO_DATA = {
   ],
 
   works: [
-    // Series 1: Aura (22 works)
+    // Series 1: Aura (23 works)
+    { id: "aura-00", seriesId: "aura", title: "Aura", year: "", src: "assets/images/aura/_RAW1895.jpg", aspect: "landscape", w: 2048, h: 1365 },
     { id: "aura-01", seriesId: "aura", title: "Aura", year: "", src: "assets/images/aura/_RAW6297.jpg", aspect: "landscape", w: 2048, h: 1365 },
     { id: "aura-02", seriesId: "aura", title: "Aura", year: "", src: "assets/images/aura/_RAW6306.jpg", aspect: "landscape", w: 2048, h: 1365 },
     { id: "aura-03", seriesId: "aura", title: "Aura", year: "", src: "assets/images/aura/_RAW6311.jpg", aspect: "landscape", w: 2048, h: 1365 },
